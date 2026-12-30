@@ -282,7 +282,7 @@ function writeVoice(events, sheet, write, chords) {
     let name = null;
     while (pending.length && pending[0].t <= p.t) name = pending.shift().name;
     const [value, fx = ''] = p.text.split(/ (?=\{)/);
-    const extra = [fx.slice(1, -1), name ? `ch "${name}"` : ''].filter(Boolean).join(' ');
+    const extra = [fx.slice(1, -1), name ? `ch "${clean(name)}"` : ''].filter(Boolean).join(' ');
     lines[Math.floor(p.t / barTicks)].push(`${ev ? write(ev, i > 0) : 'r'}.${value}${extra ? ` {${extra}}` : ''}`);
   });
   for (const ev of events) {
@@ -352,6 +352,6 @@ export function writeSheet(sheet, view = 'full') {
     return `${head}\\track "Piano"\n${voices.map((v, i) =>
       `\\staff {score} \\tuning piano \\instrument acousticgrandpiano\n${i ? '' : defs}\n\\clef ${i ? 'F4' : 'G2'} ${time}${writeVoice(v, sheet, write, i ? [] : chords)}`).join('\n')}`;
   }
-  const write = (ev) => group(ev.n.map((n) => DRUMS[n.p]));
+  const write = (ev, held) => (held ? 'r' : group(ev.n.map((n) => DRUMS[n.p])));
   return `${head}\\track "Drums" \\staff {score} \\instrument percussion\n\\articulation defaults\n\\clef neutral ${time}${writeVoice(sheet.voices[0], sheet, write, [])}`;
 }
