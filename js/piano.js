@@ -63,6 +63,7 @@ function bestPath(score, diag, k, from) {
 
 const softMean = (l) => (Math.abs(l) < 1e-3 ? 0.5 : 1 / (1 - Math.exp(-l)) - 1 / l);
 
+/** Notes also get fit, the model's score for that note against silence. */
 export async function pianoNotes(mono44, windows, run, progress = () => {}) {
   const bank = melBank({ sr: SR, nfft: WIN, bands: MELS, fmin: 30, fmax: 8000, scale: 'htk' });
   const fft = new FFT(WIN), total = mono44.length + 2 * PAD, last = Math.round(SEG / HOP);
@@ -80,7 +81,7 @@ export async function pianoNotes(mono44, windows, run, progress = () => {}) {
     const { score, diag, ctx } = await run('piano', { feat: [features(x, windows, bank, fft), [1, T, MELS, WINS]] });
     const D = ctx.length / (SYM * T), found = [];
     const nextFrom = new Array(SYM).fill(0);
-    for (let k = 0; k < SYM; k++) for (const [p, e] of bestPath(score, diag, k, from[k])) found.push({ k, p, e });
+    for (let k = 0; k < SYM; k++) for (const [p, e] of bestPath(score, diag, k, from[k])) found.push({ k, p, e, fit: p === e ? diag[k * T + p] : score[(k * T + e) * T + p] });
     if (found.length) {
       const inp = new Float32Array(found.length * 3 * D);
       found.forEach(({ k, p, e }, n) => {
@@ -90,14 +91,14 @@ export async function pianoNotes(mono44, windows, run, progress = () => {}) {
       const { velocity, offsets } = await run('piano-heads', { x: [inp, [found.length, 3 * D]] });
       const t0 = i / SR - 8, prevEnd = new Array(SYM).fill(0);
       const shift = (l) => Math.max(-0.5, Math.min(0.5, (softMean(l) - 0.5) / 0.99));
-      found.forEach(({ k, p, e }, n) => {
+      found.forEach(({ k, p, e, fit }, n) => {
         const on = p > 0 || offsets[n * 4 + 2] > 0, off = e < last || offsets[n * 4 + 3] > 0;
         let start = Math.max((p + shift(offsets[n * 4])) * FRAME, prevEnd[k]);
         let end = Math.max((e + shift(offsets[n * 4 + 1])) * FRAME, start + 1e-8);
         prevEnd[k] = end;
         if (off) nextFrom[k] = Math.max(e - STEP / HOP, 0);
         start = Math.max(start + t0, 0); end = Math.max(end + t0, start);
-        const list = kept[k], prev = list.at(-1), note = { start, end, off, amp: velocity[n] / 127 };
+        const list = kept[k], prev = list.at(-1), note = { start, end, off, amp: velocity[n] / 127, fit };
         if (prev && start < prev.end) {
           if (on) list[list.length - 1] = note;
           else { prev.off = off; prev.end = Math.max(end, prev.end); }
@@ -111,7 +112,7 @@ export async function pianoNotes(mono44, windows, run, progress = () => {}) {
   kept.forEach((list, k) => {
     list.forEach((n, i) => {
       if (k < 2 || !(n.off || i === list.length - 1)) return;
-      if (n.end > n.start) notes.push({ start: n.start, end: n.end, pitch: pitchOf(k), amp: n.amp });
+      if (n.end > n.start) notes.push({ start: n.start, end: n.end, pitch: pitchOf(k), amp: n.amp, fit: n.fit });
     });
   });
   return notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);

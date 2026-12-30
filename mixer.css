@@ -1,0 +1,27 @@
+/* The mixer strip above the score: a key per track with its solo key, and the Simplifier. Colours and keys come from theme.css. */
+#mixer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px 14px; margin-bottom: 16px; font-size: 0.92rem; }
+.tracks { display: flex; flex-wrap: wrap; gap: 12px 18px; }
+.track { display: flex; gap: 6px; }
+.track .key { padding: 7px 12px; }
+.track .key:last-child { font: 700 0.78rem/1.6 var(--mono); }
+.track .key:first-child::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border: var(--rule); border-radius: 50%; background: var(--white); }
+.track.heard .key:first-child::before { background: var(--lime); }
+.track .key[aria-pressed=true] { background: var(--cobalt); color: var(--white); }
+.track .key[data-do=solo][aria-pressed=true] { background: var(--lime); color: var(--ink); }
+.simplifier { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+#simplify { appearance: none; width: 170px; height: 28px; margin: 0; background: none; cursor: pointer; }
+#simplify::-webkit-slider-runnable-track { height: 8px; border: var(--rule); border-radius: 4px; background: var(--cream); }
+#simplify::-moz-range-track { height: 4px; border: var(--rule); border-radius: 4px; background: var(--cream); }
+#simplify::-webkit-slider-thumb { appearance: none; width: 18px; height: 26px; margin-top: -11px; border: var(--rule); border-radius: 5px; background: var(--cobalt); box-shadow: 2px 2px 0 var(--ink); }
+#simplify::-moz-range-thumb { width: 14px; height: 22px; border: var(--rule); border-radius: 5px; background: var(--cobalt); box-shadow: 2px 2px 0 var(--ink); }
+#simplify:disabled { opacity: 0.45; cursor: default; }
+#simplify-info { min-width: 11em; }
+#mixer-info { flex-basis: 100%; margin: 0; }
+#mixer-info:empty { display: none; }
+@media (max-width: 700px) {
+  .tracks { display: grid; width: 100%; }
+  .track .key:first-child { flex: 1; text-align: left; }
+  .simplifier { width: 100%; }
+  #simplify { flex: 1; min-width: 0; }
+}
+@media print { #mixer { display: none; } }

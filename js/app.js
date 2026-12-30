@@ -2,6 +2,8 @@ import { makeSheet, writeSheet, BEAT, TUNINGS } from './score.js';
 import { boxes, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
 import { toMusicXml } from './musicxml.js';
 import { showStep } from './steps.js';
+import { Mixer } from './mixer.js';
+import { dropHidden, hiddenNotes, simplified } from './simplify.js';
 import { drawPages, save, toPdf, toPhotos } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +11,7 @@ const RATE = 44100, VENDOR = new URL('../vendor/alphatab/', import.meta.url).hre
 let song = null, worker = null, api = null;
 let result = null; // what was heard; null when an earlier sheet was reopened
 let sheet = null, undo = [], redo = [], selected = null, edited = false;
+const mixer = new Mixer(() => sheet);
 let playing = false, follow = false, typed = null, holding = false, stale = false;
 
 // Multi-core processing needs a service worker on GitHub Pages; the page reloads once to pick it up.
@@ -69,7 +72,7 @@ $('sample').addEventListener('click', async () => {
     document.querySelector('[name=instrument][value=guitar]').checked = true;
     document.querySelector('[name=full][value=""]').checked = true;
     api?.stop();
-    result = { ...heard, name: 'Sample indie riff' };
+    result = { ...heard, name: 'Sample indie riff', mix: song.mix, stem: null };
     $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
     open(fromRecording());
   } catch (e) { console.error(e); showError("The sample didn't load. Check your connection and try again."); }
@@ -105,7 +108,7 @@ $('form').addEventListener('submit', (e) => {
       $('bar').removeAttribute('value');
       setTimeout(() => { // let step 4 show first
         if (!writing) return;
-        result = { ...m.result, name };
+        result = { ...m.result, name, mix, stem: m.stem };
         $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
         const made = fromRecording();
         if (made) open(made); else { finish(); nothingFound(); }
@@ -127,6 +130,8 @@ function nothingFound() {
 function open(next) {
   sheet = next; undo = []; redo = []; selected = null; edited = false;
   if (result) result.shown = result.name;
+  mixer.load(result?.mix ? { mix: result.mix, stem: result.stem ?? null } : null);
+  showMixer();
   $('view').value = 'full';
   setEditing(false);
   $('result').hidden = false;
@@ -154,7 +159,7 @@ function draw() {
     // keeping the old drawing in place until the new one is ready stops the page from jumping
     api.renderScore(alphaTab.importer.ScoreLoader.loadAlphaTex(writeSheet(sheet, $('view').value), api.settings), [0], { reuseViewport: true });
   } catch (err) { drawingFailed(err); }
-  refreshPanel();
+  refreshPanel(); showSimplifier();
   try { localStorage.setItem('sheet', JSON.stringify(sheet)); } catch { /* storage off or full */ }
 }
 
@@ -178,6 +183,8 @@ function createApi() {
   });
   api.error.on(drawingFailed);
   api.postRenderFinished.on(() => { mark(); if (writing) { finish(); $('result').scrollIntoView(); } });
+  mixer.attach(api);
+  api.midiLoaded.on(() => pickUp());
   window.api = api;
 }
 
@@ -190,7 +197,7 @@ function mark() {
   const all = list.length ? api.boundsLookup?.findBeats(list[indexOf(list, selected.t)]) : null;
   $('selected').hidden = $('selected-note').hidden = !all?.length;
   if (!all?.length) return;
-  const { place, note } = boxes(sheet, selected, all);
+  const { place, note } = boxes(shown(), selected, all);
   const put = (el, b, by) => Object.assign(el.style, { left: `${b.x - by}px`, top: `${b.y - by}px`, width: `${b.w + 2 * by}px`, height: `${b.h + 2 * by}px` });
   put($('selected'), place, 4);
   $('selected-note').hidden = !note;
@@ -229,7 +236,7 @@ function refreshPanel() {
     const list = beatsOf(selected.voice), before = list[indexOf(list, selected.t) - 1];
     selected.from = before ? tickOf(sheet, before) : -1;
   }
-  showPanel($('editor'), sheet, selected, { change, move, pick: (line) => select({ ...selected, line }) });
+  showPanel($('editor'), shown(), selected, { change: changeNotes, move, pick: (line) => select({ ...selected, line }) });
   if (keep) $('editor').querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
   // a taller or shorter panel would push the score away from under the mouse
   scrollBy({ top: $('paper').getBoundingClientRect().top - was, behavior: 'instant' });
@@ -254,16 +261,24 @@ function select(next) {
   refreshPanel(); mark(); hear();
 }
 
+/** What the Simplifier leaves on the page. Edits work from this, never from notes nobody can see. */
+const shown = () => simplified(sheet);
+
 /** line: the string or pitch to select afterwards. again: part of the same edit as the last one, for undo. */
-function change(fn, line, again = false) {
-  const before = JSON.stringify(sheet), t = fn(sheet);
-  if (JSON.stringify(sheet) === before) return refreshPanel();
+const changeNotes = (fn, line, again) => change(fn, line, again, () => dropHidden(sheet, selected.voice, selected.t));
+
+/** prepare: runs before fn, and is taken back if fn changes nothing. */
+function change(fn, line, again = false, prepare = () => {}) {
+  const before = JSON.stringify(sheet);
+  prepare();
+  const ready = JSON.stringify(sheet), t = fn(sheet);
+  if (JSON.stringify(sheet) === ready) { sheet = JSON.parse(before); return refreshPanel(); }
   if (!again) undo.push(before);
   redo = []; edited = true; typed = null; showError();
   if (undo.length > 200) undo.shift();
   if (selected) {
     if (typeof t === 'number') selected.t = t;
-    selected.line = pickLine(sheet, selected, line === undefined ? selected.line : line);
+    selected.line = pickLine(shown(), selected, line === undefined ? selected.line : line);
     selected.rest = BEAT;
   }
   $('note').textContent = '';
@@ -272,11 +287,12 @@ function change(fn, line, again = false) {
 
 function step(from, to) {
   if (!from.length) return;
+  const { simplify } = sheet;
   to.push(JSON.stringify(sheet));
-  sheet = JSON.parse(from.pop());
+  sheet = { ...JSON.parse(from.pop()), simplify }; // undo is for edits, not for the Simplifier
   typed = null; showError();
   if (selected && selected.t >= sheet.bars * sheet.perBar * BEAT) selected = null;
-  if (selected) selected.line = pickLine(sheet, selected, selected.line);
+  if (selected) selected.line = pickLine(shown(), selected, selected.line);
   $('note').textContent = '';
   if (result) { $('tuning').value = sheet.tuning; if ($('capo').value !== 'auto') $('capo').value = sheet.capo; }
   draw();
@@ -288,14 +304,14 @@ function move(dir) {
   const list = beatsOf(selected.voice), next = list[indexOf(list, selected.t) + dir];
   if (!next) return;
   const place = placeOf(sheet, next);
-  select({ ...place, line: pickLine(sheet, place, selected.line) });
+  select({ ...place, line: pickLine(shown(), place, selected.line) });
 }
 
 // The place is looked up on the way down, because letting go of a text box can redraw the score before the click arrives.
 let pressed = null;
 $('score').addEventListener('pointerdown', (e) => {
   const at = $('score').getBoundingClientRect();
-  pressed = editing() && api.boundsLookup ? hit(sheet, api.boundsLookup, e.clientX - at.left, e.clientY - at.top) : null;
+  pressed = editing() && api.boundsLookup ? hit(shown(), api.boundsLookup, e.clientX - at.left, e.clientY - at.top) : null;
 }, true);
 $('score').addEventListener('click', () => { if (pressed) select(pressed); pressed = null; });
 
@@ -313,9 +329,9 @@ addEventListener('keydown', (e) => {
     else if (e.key === 'Escape') select(null);
     else {
       const recent = typed && Date.now() - typed.at < 1200 ? typed.fret : null;
-      const act = keyAction(sheet, selected, { key: e.key, shift: e.shiftKey, typed: recent });
+      const act = keyAction(shown(), selected, { key: e.key, shift: e.shiftKey, typed: recent });
       if (!act) return;
-      if (act.edit) change(act.edit, act.line, act.again); else select({ ...selected, line: act.line });
+      if (act.edit) changeNotes(act.edit, act.line, act.again); else select({ ...selected, line: act.line });
       if (act.typed != null) typed = { fret: act.typed, at: Date.now() };
     }
     e.preventDefault();
@@ -339,10 +355,57 @@ for (const id of ['detail', 'tuning', 'capo']) $(id).addEventListener('change', 
 
 $('play').addEventListener('click', () => {
   if (!playing && editing() && selected) api.tickPosition = selected.t * 80;
+  if (!playing) mixer.start();
   api.playPause();
 });
 $('speed').addEventListener('change', () => { api.playbackSpeed = +$('speed').value; });
 document.addEventListener('click', (e) => { if (!e.target.closest('#export')) $('export').open = false; });
+
+for (const track of document.querySelectorAll('[data-track]')) track.addEventListener('click', (e) => {
+  const what = e.target.dataset.do, state = mixer.tracks[track.dataset.track];
+  if (!what) return;
+  state[what] = !state[what];
+  mixer.apply();
+  showMixer();
+});
+
+function showMixer() {
+  const heard = mixer.sounding, can = mixer.available;
+  for (const track of document.querySelectorAll('[data-track]')) {
+    const k = track.dataset.track;
+    track.classList.toggle('heard', heard.includes(k));
+    for (const b of track.children) { b.disabled = !can[k]; b.setAttribute('aria-pressed', can[k] && mixer.tracks[k][b.dataset.do]); }
+  }
+  $('mixer-info').textContent = !can.original ? 'Saved sheets don\'t keep the song. Run it again to hear the original next to the tab.'
+    : !can.stem ? 'This recording wasn\'t split, so there\'s no separate stem.'
+      : result.arranged ? `There's barely any ${sheet.instrument === 'drums' ? 'drumming' : sheet.instrument} in this song, so the stem is close to silent. The notes come from the other instruments.` : '';
+}
+
+function showSimplifier() {
+  const off = $('view').value === 'chords', n = hiddenNotes(sheet);
+  $('simplify').value = sheet.simplify ?? 0;
+  $('simplify').disabled = off;
+  $('simplify-info').textContent = off ? 'chords only' : n ? `${n} shaky note${n > 1 ? 's' : ''} hidden` : sheet.simplify ? 'nothing shaky here' : 'every note';
+  $('simplify').setAttribute('aria-valuetext', $('simplify-info').textContent);
+}
+let sliding = 0, resume = null;
+/** A new drawing sends the player back to the start, so pick up at the same spot once it is ready. */
+function keepPlaying() {
+  resume ??= { tick: api.tickPosition, playing };
+}
+function pickUp() {
+  if (!resume) return;
+  const { tick, playing: was } = resume;
+  resume = null;
+  api.tickPosition = tick;
+  if (was) { mixer.start(); api.play(); }
+}
+$('simplify').addEventListener('input', () => {
+  sheet.simplify = +$('simplify').value;
+  showSimplifier();
+  clearTimeout(sliding);
+  sliding = setTimeout(() => { if (selected) selected.line = pickLine(shown(), selected, selected.line); keepPlaying(); draw(); }, 150);
+});
 
 $('export').addEventListener('click', async (e) => {
   const kind = e.target.dataset.export;
