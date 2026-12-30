@@ -1,4 +1,4 @@
-import { makeSheet, writeSheet, BEAT, TUNINGS } from './score.js';
+import { makeSheet, usualPart, writeSheet, BEAT, TUNINGS } from './score.js';
 import { boxes, chordAt, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
 import { toMusicXml } from './musicxml.js';
 import { showStep } from './steps.js';
@@ -97,7 +97,7 @@ $('sample').addEventListener('click', async () => {
     document.querySelector('[name=full][value=""]').checked = true;
     api?.stop();
     result = { ...heard, name: 'Sample indie riff', mix: song.mix, stem: null, seconds: song.seconds };
-    $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
+    $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto'; $('part').value = usualPart(result);
     open(fromRecording());
   } catch (e) { console.error(e); showError("The sample didn't load. Check your connection and try again."); }
   $('sample').disabled = false;
@@ -135,7 +135,7 @@ $('form').addEventListener('submit', (e) => {
       setTimeout(() => { // let step 4 show first
         if (!writing) return;
         result = { ...m.result, name, mix, seconds, stem: m.stem, voice: m.voice };
-        $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
+        $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto'; $('part').value = usualPart(result);
         const made = fromRecording();
         if (made) open(made); else { finish(); nothingFound(); }
       }, 60);
@@ -145,7 +145,7 @@ $('form').addEventListener('submit', (e) => {
 });
 
 function fromRecording() {
-  const made = makeSheet(result, { title: sheet && result.name === result.shown ? sheet.title : result.name, tuning: $('tuning').value, detail: $('detail').value, capo: $('capo').value });
+  const made = makeSheet(result, { title: sheet && result.name === result.shown ? sheet.title : result.name, tuning: $('tuning').value, detail: $('detail').value, capo: $('capo').value, ...(result.instrument === 'guitar' && { part: $('part').value }) });
   if (made) made.recording = { name: result.name, seconds: result.seconds };
   return made;
 }
@@ -169,12 +169,20 @@ function open(next) {
   document.querySelectorAll('[data-for]').forEach((el) => {
     el.hidden = !el.dataset.for.split(' ').includes(sheet.instrument) || ('raw' in el.dataset && !result);
   });
-  $('note').textContent = [
-    result?.arranged && `There is hardly any ${sheet.instrument} in this song, so this is what the other instruments play, written for ${sheet.instrument}.`,
-    sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.',
-  ].filter(Boolean).join(' ');
+  $('note').textContent = about();
   draw();
   $('result').scrollIntoView();
+}
+
+/** Where the notes come from, in words. */
+function about() {
+  const sung = result?.tune?.length, few = result?.arranged ? `There is hardly any ${sheet.instrument} in this recording, so ` : '';
+  const from = {
+    tune: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: ${sung ? 'the sung tune' : 'the clearest tune we heard'} on top of the song's chords. Too busy? Slide the Simplifier up, or pick "Strum and sing".`,
+    strum: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: the song's chords, picked where it is quiet and strummed where it is loud.`,
+    recorded: sheet.instrument === 'guitar' ? few && `${few}these are leftovers of the other instruments. "Tune and chords" will play better.` : few && `${few}this is what the other instruments play, written for ${sheet.instrument}.`,
+  }[result ? sheet.part ?? 'recorded' : ''];
+  return [from, sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.'].filter(Boolean).join(' ');
 }
 
 function draw() {
@@ -182,6 +190,8 @@ function draw() {
   $('title').value = sheet.title;
   $('tempo').value = sheet.tempo;
   $('facts').textContent = [`${sheet.bars} bars, ${sheet.perBar} beats in each`, sheet.key && `probably ${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`, chords.length && `chords: ${chords.join(', ')}`].filter(Boolean).join('. ').replace(/\. ([a-z])/g, (_, c) => `. ${c.toUpperCase()}`);
+  if (result && sheet.part) $('part').value = sheet.part;
+  $('detail-label').hidden = sheet.instrument !== 'guitar' || !result || (sheet.part ?? 'recorded') !== 'recorded';
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
   if (!api) createApi();
@@ -430,12 +440,13 @@ addEventListener('keydown', (e) => {
 $('title').addEventListener('change', () => change((s) => { s.title = $('title').value.trim(); }));
 $('tempo').addEventListener('change', () => change((s) => { s.tempo = Math.max(30, Math.min(300, Math.round(+$('tempo').value) || s.tempo)); }));
 $('view').addEventListener('change', () => { selected = null; if ($('view').value === 'held') setEditing(false); draw(); });
-for (const id of ['detail', 'tuning', 'capo']) $(id).addEventListener('change', () => {
+for (const id of ['part', 'detail', 'tuning', 'capo']) $(id).addEventListener('change', () => {
   const next = fromRecording();
-  if (!next) { $('note').textContent = 'No notes are left with that setting. Try another.'; return; }
+  if (!next) { $('note').textContent = 'No notes are left with that setting. Try another.'; if (sheet.part) $('part').value = sheet.part; return; }
   const had = edited;
   selected = null;
   change((s) => { Object.assign(s, next, s.lyrics && { lyrics: moveLyrics(s, next) }); });
+  $('note').textContent = about();
   if (had) $('note').textContent = 'This was written out again from the recording, without your edits. Undo brings them back.';
   edited = false;
 });
@@ -469,14 +480,14 @@ function showMixer() {
   $('mixer-info').textContent = !can.original ? `Saved songs keep the notes, not the sound. To hear the original next to the tab, add ${sheet.recording ? `"${sheet.recording.name}"` : 'the MP3'} back. It won't get written out again, so there's no wait.`
     : !can.stem && !result ? "The separated stem isn't saved. To get it back, write the song out again."
     : !can.stem ? 'This recording wasn\'t split, so there\'s no separate stem.'
-      : result.arranged ? `There's barely any ${sheet.instrument === 'drums' ? 'drumming' : sheet.instrument} in this song, so the stem is close to silent. The notes come from the other instruments.` : '';
+      : result.arranged ? `There's barely any ${sheet.instrument === 'drums' ? 'drumming' : sheet.instrument} in this song, so the stem is close to silent. ${sheet.instrument === 'guitar' ? 'The tab is made from the rest of the song.' : 'The notes come from the other instruments.'}` : '';
 }
 
 function showSimplifier() {
-  const off = $('view').value !== 'full', n = hiddenNotes(sheet);
+  const off = $('view').value !== 'full', n = hiddenNotes(sheet), extra = ['tune', 'strum'].includes(sheet.part) ? 'extra' : 'shaky';
   $('simplify').value = sheet.simplify ?? 0;
   $('simplify').disabled = off;
-  $('simplify-info').textContent = off ? 'chords only' : n ? `${n} shaky note${n > 1 ? 's' : ''} hidden` : sheet.simplify ? 'nothing shaky here' : 'every note';
+  $('simplify-info').textContent = off ? 'chords only' : n ? `${n} ${extra} note${n > 1 ? 's' : ''} hidden` : sheet.simplify ? `nothing ${extra} here` : 'every note';
   $('simplify').setAttribute('aria-valuetext', $('simplify-info').textContent);
 }
 let sliding = 0, resume = null;

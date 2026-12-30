@@ -26,14 +26,14 @@ export function writeSong(sheet) {
 
   out.push(`# ${flat(sheet.title)}`, '',
     'A song saved from TrainTanmay Music. Copy all of this text, or keep the file, and open it at https://tanimooo.github.io/MakeMusicFree/ to play it and keep editing.', '',
-    `You can change it here too. Each line under Notes is a bar. Every note has its start and length, with ${BEAT} steps to a beat, so 0+${BEAT} is one beat long at the start of the bar. After that come the notes: ${NOTE_HELP[sheet.instrument]}. The number after ~ is how sure the app was, out of 100. Leave it off for notes you know are right.`, '');
+    `You can change it here too. Each line under Notes is a bar. Every note has its start and length, with ${BEAT} steps to a beat, so 0+${BEAT} is one beat long at the start of the bar. After that come the notes: ${NOTE_HELP[sheet.instrument]}. The number after ~ is how sure the app was, out of 100. Leave it off for notes you know are right.${sheet.voices[0].some((e) => e.stroke) ? ' A D or U after the length is a down or up strum, small when it is soft.' : ''}`, '');
   setting('format', FORMAT);
   setting('instrument', sheet.instrument);
   setting('tempo', sheet.tempo);
   setting('beats per bar', sheet.perBar);
   setting('bars', sheet.bars);
   setting('key', sheet.key?.name);
-  if (guitar) { setting('tuning', sheet.tuning); setting('capo', sheet.capo); }
+  if (guitar) { setting('tuning', sheet.tuning); setting('capo', sheet.capo); setting('guitar part', sheet.part); }
   setting('strum', sheet.strum?.map((s) => s || '.').join(' '));
   setting('triplet beats', sheet.triplets.map((b) => b + 1).join(' '));
   setting('simplifier', sheet.simplify || null);
@@ -53,7 +53,7 @@ export function writeSong(sheet) {
   const write = guitar ? (n) => `${6 - n.s}/${n.f}` : sheet.instrument === 'piano' ? (n) => pitchName(n.p) : (n) => DRUM_NAMES[n.p];
   sheet.voices.forEach((voice, i) => {
     const bars = Array.from({ length: sheet.bars }, (_, b) => [`${b + 1}`]);
-    for (const ev of voice) if (ev.n.length) bars[Math.floor(ev.t / len)]?.push(`${ev.t % len}+${ev.d} ${ev.n.map((n) => write(n) + (n.c === undefined ? '' : `~${Math.round(n.c * 100)}`)).join(' ')}`);
+    for (const ev of voice) if (ev.n.length) bars[Math.floor(ev.t / len)]?.push(`${ev.t % len}+${ev.d}${ev.stroke ?? ''} ${ev.n.map((n) => write(n) + (n.c === undefined ? '' : `~${Math.round(n.c * 100)}`)).join(' ')}`);
     section(i ? 'Left hand' : 'Notes', bars.map((b) => b.join(' | ')));
   });
   if (sheet.sync) {
@@ -75,7 +75,7 @@ export function writeSong(sheet) {
 /** Something wrong with the text, in words for the person who opened it. */
 export class SongError extends Error {}
 const TITLES = { notes: 'notes', 'left hand': 'left', chords: 'chords', 'chord shapes': 'shapes', lyrics: 'lyrics', timing: 'timing' };
-const SETTINGS = ['format', 'instrument', 'tempo', 'beats per bar', 'bars', 'key', 'tuning', 'capo', 'strum', 'triplet beats', 'simplifier', 'beats guessed', 'recording', 'recording seconds', 'recording tempo', 'recording loudness'];
+const SETTINGS = ['format', 'instrument', 'tempo', 'beats per bar', 'bars', 'key', 'tuning', 'capo', 'guitar part', 'strum', 'triplet beats', 'simplifier', 'beats guessed', 'recording', 'recording seconds', 'recording tempo', 'recording loudness'];
 
 /** Returns { sheet, whole }. whole is false when the end of the text is missing. Throws a SongError. */
 export function readSong(text) {
@@ -143,13 +143,13 @@ export function readSong(text) {
       if (!/^\d+$/.test(number) || +number < 1) throw wrong(entry, 'should start with a bar number and a |');
       if (+number > bars) throw wrong(entry, `is past the last bar. Raise "bars" at the top if the song got longer`);
       for (const text of events.filter(Boolean)) {
-        const [when, ...names] = text.split(' '), m = /^(\d{1,3})\+(\d{1,6})$/.exec(when);
+        const [when, ...names] = text.split(' '), m = /^(\d{1,3})\+(\d{1,6})([DdUu])?$/.exec(when);
         if (!m || +m[1] >= len || !+m[2] || !names.length) throw wrong(entry, `has a note without a proper start and length, like 0+${BEAT}. This bar runs from 0 to ${len - 1}`);
         const t = place(number, m[1]), n = [];
         for (const note of names.map((x) => readNote(x, entry))) if (!n.some((o) => (guitar ? o.s === note.s : o.p === note.p))) n.push(note);
         const near = (x) => x - ((x % BEAT) % step(x)); // what the score can write
         const end = Math.min(stop, t + +m[2]), start = near(t);
-        found.push({ t: start, d: Math.max(start + step(start), near(end) === end ? end : near(end) + step(end)) - start, n });
+        found.push({ t: start, d: Math.max(start + step(start), near(end) === end ? end : near(end) + step(end)) - start, n, ...(guitar && m[3] && { stroke: m[3] }) });
       }
     }
     found.sort((a, b) => a.t - b.t);
@@ -210,6 +210,7 @@ export function readSong(text) {
     chords: [...chords].sort((a, b) => a[0] - b[0]).map(([t, name]) => ({ t, name })), shapes: Object.fromEntries(shapes),
     strum: strum?.length === perBar * 2 && strum.every((s) => ['', 'D', 'd', 'U', 'u'].includes(s)) ? strum : null,
     voices: piano ? [readVoice(parts.notes), readVoice(parts.left)] : [readVoice(parts.notes)],
+    ...(guitar && ['recorded', 'tune', 'strum'].includes(set['guitar part']) && { part: set['guitar part'] }),
     ...(set.simplifier && { simplify: number('simplifier', 0, 100) }),
     ...(lyrics && { lyrics }),
     ...(set.recording && { recording: { name: set.recording.slice(0, 200), seconds: seconds ?? null } }),
