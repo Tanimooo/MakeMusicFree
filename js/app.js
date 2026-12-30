@@ -1,12 +1,14 @@
 import { makeSheet, writeSheet, BEAT, TUNINGS } from './score.js';
-import { boxes, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
+import { boxes, chordAt, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
 import { toMusicXml } from './musicxml.js';
 import { showStep } from './steps.js';
 import { Mixer } from './mixer.js';
 import { LyricsView } from './lyrics-view.js';
 import { moveLyrics } from './lyrics.js';
 import { dropHidden, hiddenNotes, simplified } from './simplify.js';
-import { drawPages, save, toPdf, toPhotos } from './export.js';
+import { chartPages, followChart, hasWords, showChart } from './chordsheet.js';
+import { openPicker, savedShape, sounding, strum, useChord } from './chordpicker.js';
+import { drawPages, printPages, save, toPdf, toPhotos } from './export.js';
 
 const $ = (id) => document.getElementById(id);
 const RATE = 44100, VENDOR = new URL('../vendor/alphatab/', import.meta.url).href;
@@ -165,10 +167,49 @@ function draw() {
   $('selected').hidden = true;
   try {
     // keeping the old drawing in place until the new one is ready stops the page from jumping
-    api.renderScore(alphaTab.importer.ScoreLoader.loadAlphaTex(writeSheet(sheet, $('view').value), api.settings), [0], { reuseViewport: true });
+    api.renderScore(alphaTab.importer.ScoreLoader.loadAlphaTex(writeSheet(sheet, written()), api.settings), [0], { reuseViewport: true });
   } catch (err) { drawingFailed(err); }
-  refreshPanel(); showSimplifier(); words.show();
+  drawChart(); refreshPanel(); showSimplifier(); words.show();
   try { localStorage.setItem('sheet', JSON.stringify(sheet)); } catch { /* storage off or full */ }
+}
+
+// ------------------------------------------------------------------ the chords-only page
+
+let layout = 'words';
+const onChords = () => $('view').value === 'chords';
+/** What the player and the note exports get: see shownVoices in score.js. */
+const written = () => ({ full: 'full', held: 'chords', chords: 'strum' })[$('view').value];
+
+function drawChart() {
+  const on = onChords(), { ScrollMode } = alphaTab;
+  document.body.classList.toggle('chords-view', on);
+  $('chart').hidden = !on;
+  if ((api.settings.player.scrollMode === ScrollMode.Off) !== on) { // the chart scrolls itself
+    api.settings.player.scrollMode = on ? ScrollMode.Off : ScrollMode.Continuous;
+    api.updateSettings();
+  }
+  if (!on) return;
+  const keep = $('chart').contains(document.activeElement) && document.activeElement.dataset.keep;
+  showChart($('chart'), sheet, { layout, editing: editing(), on: {
+    chord(t, name) {
+      if (editing()) return pickChord(t);
+      api.tickPosition = t * 80;
+      if (!playing) { followChart($('chart'), sheet, t * 80); if (name) strum(sounding(sheet, name)); }
+    },
+    shape(name) { if (editing()) pickChord(sheet.chords.find((c) => c.name === name).t, undefined, true); else strum(sounding(sheet, name)); },
+    strum(slots) { change((s) => { s.strum = slots; }); },
+    layout(next) { layout = next; drawChart(); },
+  } });
+  if (keep) $('chart').querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
+}
+
+/** Let someone choose the chord at t from the library. from: where the place before it starts, when the score skips over rests. all: whether to start on changing every chord with that name. */
+function pickChord(t, from, all) {
+  const now = chordAt(sheet, t, from)?.name ?? null;
+  openPicker(sheet, {
+    name: now, all, count: sheet.chords.filter((c) => c.name === now).length,
+    done: (choice) => change((s) => useChord(s, t, { ...choice, old: now, from })),
+  });
 }
 
 function drawingFailed(err) {
@@ -193,6 +234,7 @@ function createApi() {
   api.postRenderFinished.on(() => { mark(); if (writing) { finish(); $('result').scrollIntoView(); } });
   mixer.attach(api);
   words.attach(api);
+  api.playerPositionChanged.on((e) => { if (onChords() && playing) followChart($('chart'), sheet, e.currentTick, true); });
   api.midiLoaded.on(() => pickUp());
   window.api = api;
 }
@@ -234,19 +276,25 @@ function setEditing(on) {
 }
 $('edit').addEventListener('click', () => {
   setEditing(!editing());
-  if (editing() && $('view').value !== 'full') { $('view').value = 'full'; draw(); }
+  if (editing() && $('view').value === 'held') { $('view').value = 'full'; draw(); } else drawChart();
   refreshPanel(); mark();
 });
 
 function refreshPanel() {
   if (!editing()) return;
+  if (onChords()) {
+    const p = document.createElement('p');
+    p.textContent = `Tap a chord to swap it, or ${hasWords(sheet) && layout === 'words' ? 'a plus' : 'a slash'} to add one.${sheet.instrument === 'guitar' ? ' Tap the strokes to change the strum.' : ''}`;
+    $('editor').replaceChildren(p);
+    return;
+  }
   if (holding) { stale = true; return; }
   const keep = document.activeElement?.dataset?.keep, was = $('paper').getBoundingClientRect().top;
   if (selected) {
     const list = beatsOf(selected.voice), before = list[indexOf(list, selected.t) - 1];
     selected.from = before ? tickOf(sheet, before) : -1;
   }
-  showPanel($('editor'), shown(), selected, { change: changeNotes, move, pick: (line) => select({ ...selected, line }) });
+  showPanel($('editor'), shown(), selected, { change: changeNotes, move, pick: (line) => select({ ...selected, line }), pickChord, write: (s, t, name, from) => useChord(s, t, { name, from, frets: savedShape(s, name) }) });
   if (keep) $('editor').querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
   // a taller or shorter panel would push the score away from under the mouse
   scrollBy({ top: $('paper').getBoundingClientRect().top - was, behavior: 'instant' });
@@ -359,7 +407,7 @@ addEventListener('keydown', (e) => {
 
 $('title').addEventListener('change', () => change((s) => { s.title = $('title').value.trim(); }));
 $('tempo').addEventListener('change', () => change((s) => { s.tempo = Math.max(30, Math.min(300, Math.round(+$('tempo').value) || s.tempo)); }));
-$('view').addEventListener('change', () => { if ($('view').value === 'chords') setEditing(false); draw(); });
+$('view').addEventListener('change', () => { selected = null; if ($('view').value === 'held') setEditing(false); draw(); });
 for (const id of ['detail', 'tuning', 'capo']) $(id).addEventListener('change', () => {
   const next = fromRecording();
   if (!next) { $('note').textContent = 'No notes are left with that setting. Try another.'; return; }
@@ -401,7 +449,7 @@ function showMixer() {
 }
 
 function showSimplifier() {
-  const off = $('view').value === 'chords', n = hiddenNotes(sheet);
+  const off = $('view').value !== 'full', n = hiddenNotes(sheet);
   $('simplify').value = sheet.simplify ?? 0;
   $('simplify').disabled = off;
   $('simplify-info').textContent = off ? 'chords only' : n ? `${n} shaky note${n > 1 ? 's' : ''} hidden` : sheet.simplify ? 'nothing shaky here' : 'every note';
@@ -433,8 +481,8 @@ $('export').addEventListener('click', async (e) => {
   $('note').textContent = '';
   const name = sheet.title || 'Untitled';
   try {
-    if (kind === 'print') api.print();
-    else if (kind === 'musicxml') save(new Blob([toMusicXml(sheet, $('view').value)], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`);
+    if (kind === 'print' && !onChords()) api.print();
+    else if (kind === 'musicxml') save(new Blob([toMusicXml(sheet, written())], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`);
     else if (kind === 'gp') save(new Blob([new alphaTab.exporter.Gp7Exporter().export(api.score, api.settings)]), `${name}.gp`);
     else if (kind === 'midi') {
       const midi = new alphaTab.midi.MidiFile();
@@ -442,8 +490,9 @@ $('export').addEventListener('click', async (e) => {
       save(new Blob([midi.toBinary()], { type: 'audio/midi' }), `${name}.mid`);
     } else {
       $('note').textContent = 'Drawing the pages';
-      const pages = await drawPages(api.score, api.settings);
-      if (kind === 'pdf') save(await toPdf(pages, name), `${name}.pdf`);
+      const pages = onChords() ? await chartPages(sheet, layout) : await drawPages(api.score, api.settings);
+      if (kind === 'print') printPages(pages);
+      else if (kind === 'pdf') save(await toPdf(pages, name), `${name}.pdf`);
       else { const { file, ext } = await toPhotos(pages, name); save(file, `${name}.${ext}`); }
       $('note').textContent = kind === 'photo' && pages.length > 1 ? `Saved ${pages.length} photos, one per page, in a zip file.` : '';
     }

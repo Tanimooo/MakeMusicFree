@@ -12,8 +12,11 @@
 #lyrics-lines button:hover { text-decoration: underline; text-decoration-color: var(--cobalt); text-decoration-thickness: 2px; }
 #lyrics-lines button:focus-visible { outline-offset: -3px; }
 #lyrics-lines button.now { color: var(--cobalt); }
-#lyrics-lines span { padding: 3px 2px; border-radius: 4px; }
-#lyrics-lines span.now { background: var(--lime); color: var(--ink); }
+#lyrics span { padding: 3px 2px; border-radius: 4px; }
+#lyrics span.now { background: var(--lime); color: var(--ink); }
 #lyrics-lines input { display: block; width: 100%; height: 40px; padding: 0 4px; border: 0; background: none; font-weight: 600; }
-.chords-view #lyrics-lines { display: none; } /* the words are on the page itself there */
+/* while it plays the score scrolls, so the line being sung stays at the bottom of the window */
+#singing { position: fixed; z-index: 15; left: calc(var(--rail) + 16px); right: 16px; bottom: 14px; width: fit-content; max-width: min(900px, calc(100vw - var(--rail) - 32px)); margin: 0 auto; padding: 8px 16px; border: var(--rule); border-radius: 8px; background: var(--white); box-shadow: var(--shadow); font: 700 1.15rem/1.6 var(--sans); }
+body:not(.playing) #singing, .editing #singing, .chords-view #singing { display: none; }
+.chords-view:not(.editing) #lyrics-lines { display: none; } /* the words are on the page itself there */
 @media print { #lyrics { display: none; } }

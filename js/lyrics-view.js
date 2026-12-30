@@ -58,13 +58,14 @@ export class LyricsView {
     $('lyrics-bar').hidden = !busy;
     if (!busy) {
       $('lyrics-info').textContent = this.#failed || (!lyrics ? '' : !lyrics.length ? 'No singing heard in this one.'
-        : editing ? 'Fix a line by typing over it. Empty it to remove it.' : 'Tap a line to jump there. Press Edit to fix the words.');
+        : editing ? 'Fix a line by typing over it. Empty it to remove it.' : document.body.classList.contains('chords-view') ? 'The words are under the chords. Press Edit to fix them.' : 'Tap a line to jump there. Press Edit to fix the words.');
     }
     $('lyrics-lines').hidden = !lyrics?.length && !(editing && lyrics);
     const wanted = JSON.stringify([lyrics, editing]);
     if (wanted === this.#drawn) return;
     this.#drawn = wanted;
     this.#at = { line: -1, word: -1 };
+    $('singing').hidden = true;
     $('lyrics-lines').replaceChildren(...(lyrics ?? []).map((l, i) => {
       if (!editing) {
         const line = make('button', { type: 'button' }, ...l.words.flatMap((w) => [make('span', { textContent: w.text }), ' ']));
@@ -95,6 +96,8 @@ export class LyricsView {
     const line = box.children[now.line];
     line?.classList.add('now');
     line?.children[now.word]?.classList.add('now');
+    $('singing').hidden = !line;
+    $('singing').replaceChildren(...(line ? line.cloneNode(true).childNodes : []));
     if (line && now.line !== was.line) box.scrollTo({ top: line.offsetTop - (box.clientHeight - line.offsetHeight) / 2, behavior: 'smooth' });
   }
 }

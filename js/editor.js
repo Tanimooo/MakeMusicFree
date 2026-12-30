@@ -234,10 +234,11 @@ const HELP = {
 
 /**
  * Fills the panel for the selected place. sel: {voice, t, rest, line, from} or null.
+ * pickChord(t, from) opens the chord library, write(s, t, name, from) writes a typed chord name.
  * change(fn, line): runs fn on the sheet, records undo and redraws. fn may return a new t to select.
  * move(dir) selects the next place, pick(line) another line of this one.
  */
-export function showPanel(panel, sheet, sel, { change, move, pick }) {
+export function showPanel(panel, sheet, sel, { change, move, pick, pickChord, write = setChord }) {
   panel.replaceChildren();
   if (!sel) {
     panel.append(make('p', { textContent: 'Click any note or rest to change it.' }));
@@ -307,10 +308,11 @@ export function showPanel(panel, sheet, sel, { change, move, pick }) {
     );
   } else row.append(make('span', { textContent: 'This is a rest.' }));
   if (sheet.instrument !== 'drums' && voice === 0) {
-    const chord = make('input', { className: 'chord', value: chordAt(sheet, t, sel.from)?.name ?? '', placeholder: 'none', maxLength: 12 });
+    const chord = make('input', { className: 'chord', value: chordAt(sheet, t, sel.from)?.name ?? '', placeholder: 'none', maxLength: 24 });
     chord.dataset.keep = 'chord';
-    chord.onchange = () => change((s) => setChord(s, t, chord.value.trim(), sel.from));
+    chord.onchange = () => change((s) => write(s, t, chord.value.trim(), sel.from));
     row.append(make('label', {}, 'Chord name ', chord));
+    if (pickChord) row.append(button('Chord library', () => pickChord(t, sel.from)));
   }
   row.append(button('Add a bar after', () => change((s) => insertBar(s, bar + 1))), button('Delete this bar', () => change((s) => { deleteBar(s, bar); return Math.min(t, s.bars * s.perBar * BEAT - BEAT); }), sheet.bars < 2));
   panel.append(what, row, make('p', { className: 'keys', textContent: HELP[sheet.instrument] }));

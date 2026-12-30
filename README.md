@@ -14,6 +14,10 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
+- `js/chords.js`: naming chords, and the guitar chord library (`chordShapes`)
+- `js/chordsheet.js`, `chords.css`: the chords-only page, with words when the sheet has them, on screen and on paper
+- `js/chordpicker.js`: the window to pick a chord or make one; chords people save stay in `localStorage` under `my-chords`
+- `js/strum.js`: suggests a strum from where the guitar plays and how loud the recording is, and plays it
 - `js/simplify.js`: hides notes the detection was unsure about, only when the sheet is drawn or exported
 - `js/mixer.js`, `mixer.css`: plays the recording and its separated stem in step with the score
 - `js/lyrics-view.js`, `lyrics.css`: the lyrics strip; `js/lyrics.js`: the words on a sheet; `js/lyrics-worker.js`, `js/listen.js`, `js/whisper.js`: hearing them, only when asked
@@ -23,7 +27,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `vendor/`: ONNX Runtime Web, alphaTab and fonts, unchanged
 
 ## The sheet format
-`{ instrument, title, tempo, perBar, bars, key, capo, tuning, triplets, chords: [{t, name}], voices: [[{t, d, n}]] }`
+`{ instrument, title, tempo, perBar, bars, key, capo, tuning, triplets, chords: [{t, name}], shapes: {name: frets}, strum, loud, voices: [[{t, d, n}]] }`
 
 Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
 

@@ -3,8 +3,10 @@
 //
 // A sheet is plain data, so it can be edited, undone and saved:
 //   { instrument, title, tempo, perBar, bars, key, capo, tuning, triplets: [beat numbers],
-//     chords: [{ t, name }], voices: [[{ t, d, n: [note] }]] }
+//     chords: [{ t, name }], shapes: { name: frets }, voices: [[{ t, d, n: [note] }]] }
 // t and d are start and length in ticks, 12 to a beat, and t = 0 is the first bar line.
+// shapes holds the guitar shapes a person chose, six frets from the low string up; other chords use the library's.
+// strum is null, or the strokes a person set, and loud is how loud the recording is on each half beat of a bar; see strum.js.
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
 // Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
 // sync has [start, end] in seconds of the recording for each beat (null for bars added by hand), and heard is the
@@ -12,6 +14,7 @@
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
 import { simplified } from './simplify.js';
+import { loudness, strokes } from './strum.js';
 
 export const TUNINGS = {
   standard: { label: 'Standard (E A D G B E)', strings: [40, 45, 50, 55, 59, 64], shift: 0 },
@@ -91,7 +94,7 @@ export class Grid {
 // Krumhansl key profiles: how much each scale step tends to be used
 const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
 const MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
-const KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+export const KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 export function findKey(notes) {
   const h = new Array(12).fill(0);
   for (const n of notes) h[n.pitch % 12] += Math.min(2, n.end - n.start) * n.amp;
@@ -245,14 +248,16 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
     if (chords.at(-1)?.t === t) chords.pop();
     chords.push({ t, name: c ? spell({ root: c.root - capo, type: c.type }, ((key?.sig ?? 0) - capo + 12) % 12) : null });
   });
+  const sync = Array.from({ length: bars * grid.perBar }, (_, b) => [0, 1].map((k) => +grid.time(b + k + grid.phase + zero / BEAT).toFixed(3)));
+  const audio = (!result.arranged && result.stem) || result.mix;
   return {
     instrument, title, tuning, capo, bars,
     tempo: grid.tempo, perBar: grid.perBar, guessedBeats: !!grid.guessed,
     key: key && { name: key.name, signature: key.signature },
     triplets: [...grid.triplet].map((b) => b - grid.phase - zero / BEAT),
     heard: grid.tempo,
-    sync: Array.from({ length: bars * grid.perBar }, (_, b) => [0, 1].map((k) => +grid.time(b + k + grid.phase + zero / BEAT).toFixed(3))),
-    chords: instrument === 'drums' ? [] : chords,
+    sync, loud: instrument === 'guitar' && audio ? loudness(audio, sync, grid.perBar) : null,
+    chords: instrument === 'drums' ? [] : chords, shapes: {}, strum: null,
     voices: voices.map((v) => lengths(v, grid, instrument !== 'drums', stop).map((e) => ({
       t: e.tick - zero, d: e.end - e.tick,
       n: e.tab ? e.tab.map((p) => ({ s: p.string, f: p.fret, c: sure(e.notes.find((n) => n.pitch === strings[p.string] + p.fret)) })) : e.notes.map((n) => ({ p: n.pitch, c: sure(n) })).sort((a, b) => a.p - b.p),
@@ -305,7 +310,7 @@ function writeVoice(events, sheet, write, chords) {
     let name = null;
     while (pending.length && pending[0].t <= p.t) name = pending.shift().name;
     const [value, fx = ''] = p.text.split(/ (?=\{)/);
-    const extra = [fx.slice(1, -1), name ? `ch "${clean(name)}"` : ''].filter(Boolean).join(' ');
+    const extra = [fx.slice(1, -1), name ? `ch "${clean(name)}"` : '', ev?.stroke && !i ? `${ev.stroke.toLowerCase() === 'd' ? 'bd' : 'bu'} dy ${ev.stroke < 'a' ? 'ff' : 'p'}` : ''].filter(Boolean).join(' ');
     lines[Math.floor(p.t / barTicks)].push(`${ev ? write(ev, i > 0) : 'r'}.${value}${extra ? ` {${extra}}` : ''}`);
   });
   for (const ev of events) {
@@ -319,11 +324,21 @@ function writeVoice(events, sheet, write, chords) {
   return lines.map((l) => l.join(' ')).join(' |\n');
 }
 
+/** The frets for a chord name in this sheet, or null: the shape someone chose, else the library's. */
+export function shapeOf(sheet, name) {
+  if (sheet.shapes && Object.hasOwn(sheet.shapes, name)) return sheet.shapes[name];
+  const chord = parseChord(name);
+  return chord && chordFrets(chord, TUNINGS[sheet.tuning]);
+}
+
+/** The top fret of a chord drawing: 1, or higher up the neck for shapes that need it. */
+export const firstFret = (f) => (Math.max(...f) > 5 ? Math.min(...f.filter((v) => v > 0)) : 1);
+
 /** One held chord per bar or chord change, for the chords-only view. */
 export function strums(sheet, notesFor) {
   const barTicks = sheet.perBar * BEAT, stop = sheet.bars * barTicks, out = [];
   sheet.chords.forEach((c, i) => {
-    const n = c.name && notesFor(parseChord(c.name));
+    const n = c.name && notesFor(c.name);
     if (!n) return;
     const end = sheet.chords[i + 1]?.t ?? stop;
     for (let t = c.t; t < end;) {
@@ -338,19 +353,19 @@ export function strums(sheet, notesFor) {
 const group = (items) => (items.length > 1 ? `(${items.join(' ')})` : items[0]);
 const clean = (s) => String(s).replace(/["\\\n]/g, "'");
 
-/** The voices to write: every note, or one held chord at a time. view: 'full' or 'chords' */
+/** The voices to write. view: 'full' for every note, 'chords' for held chords, 'strum' for chords strummed in rhythm (guitar) */
 export function shownVoices(sheet, view) {
-  if (view !== 'chords' || sheet.instrument === 'drums') return simplified(sheet).voices;
+  if (view === 'full' || !view || sheet.instrument === 'drums') return simplified(sheet).voices;
   if (sheet.instrument === 'guitar') {
-    return [strums(sheet, (c) => c && chordFrets(c, TUNINGS[sheet.tuning])?.map((f, s) => ({ s, f })).filter((n) => n.f !== null))];
+    return [(view === 'strum' ? strokes : strums)(sheet, (name) => shapeOf(sheet, name)?.map((f, s) => ({ s, f })).filter((n) => n.f !== null))];
   }
   return [
-    strums(sheet, (c) => c && chordSteps(c.type).map((s) => ({ p: 60 + ((c.root + s) % 12) })).sort((a, b) => a.p - b.p)),
-    strums(sheet, (c) => c && [{ p: 36 + c.root }]),
+    strums(sheet, (name) => { const c = parseChord(name); return c && chordSteps(c.type).map((s) => ({ p: 60 + ((c.root + s) % 12) })).sort((a, b) => a.p - b.p); }),
+    strums(sheet, (name) => { const c = parseChord(name); return c && [{ p: 36 + (c.bass ?? c.root) }]; }),
   ];
 }
 
-/** view: 'full' or 'chords' */
+/** view: see shownVoices */
 export function writeSheet(sheet, view = 'full') {
   const { instrument, chords } = sheet, tune = TUNINGS[sheet.tuning];
   const head = `\\title "${clean(sheet.title)}"\n\\tempo ${sheet.tempo}\n`;
@@ -359,10 +374,9 @@ export function writeSheet(sheet, view = 'full') {
   const names = [...new Set(chords.map((c) => c.name).filter(Boolean))];
 
   if (instrument === 'guitar') {
-    const shape = (c) => c && chordFrets(c, tune);
     const defs = names.map((name) => {
-      const f = shape(parseChord(name));
-      return `\\chord ("${clean(name)}"${f ? ` ${[...f].reverse().map((v) => v ?? 'x').join(' ')}` : ''})`;
+      const f = shapeOf(sheet, name), base = f ? firstFret(f) : 1;
+      return `\\chord ${base > 1 ? `{firstfret ${base}} ` : ''}("${clean(name)}"${f ? ` ${[...f].reverse().map((v) => v ?? 'x').join(' ')}` : ''})`;
     });
     const [events] = shownVoices(sheet, view);
     const write = (ev, tie) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}`));
