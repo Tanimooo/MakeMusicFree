@@ -88,7 +88,7 @@ test('alignment follows the brightest path', () => {
 
 test('splitting can also give one mono group, and leaves the others alone', async () => {
   const L = Float32Array.from({ length: 5000 }, (_, i) => Math.sin(i)), R = L.map((v) => v / 2), SEG = 343980;
-  const run = async (_, { mix: [x] }) => { const stems = new Float32Array(12 * SEG); for (let s = 0; s < 6; s++) stems.set(x.map((v) => v * (s + 1)), s * 2 * SEG); return { stems }; };
+  const run = async (_, { mix: [x] }) => { const waves = new Float32Array(12 * SEG); for (let s = 0; s < 6; s++) waves.set(x.map((v) => v * (s + 1)), s * 2 * SEG); return { waves, spectra: new Float32Array(24 * 2048 * 336) }; };
   const [[a, b]] = await separate([L, R], [['guitar']], run), [[c, d], [mid, none]] = await separate([L, R], [['guitar'], { names: ['vocals'], mono: true }], run);
   assert.deepEqual([c, d], [a, b]);
   assert.equal(none, undefined);
