@@ -1,5 +1,5 @@
 // Runs the models off the page's main thread so the page never freezes.
-import * as cpu from '../vendor/ort/ort.wasm.min.mjs';
+import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 import { transcribe } from './transcribe.js';
 import { separate } from './separate.js';
 
@@ -10,11 +10,13 @@ const MODELS = {
   piano: { url: here + 'models/piano.onnx', mb: 30 },
   'piano-heads': { url: here + 'models/piano-heads.onnx', mb: 2 },
   drums: { url: here + 'models/drums.onnx', mb: 1 },
-  splitter: { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx', mb: 136, gpu: true },
+  // optimising the splitter while loading takes over 6 GB of memory, more than a page can have
+  splitter: { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx', mb: 136,
+    options: { graphOptimizationLevel: 'disabled' } },
 };
-cpu.env.wasm.wasmPaths = here + 'vendor/ort/';
-cpu.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
-cpu.env.logLevel = 'error';
+ort.env.wasm.wasmPaths = here + 'vendor/ort/';
+ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
+ort.env.logLevel = 'error';
 
 // The page shows four steps: 1 splitting, 2 notes, 3 beat and key, 4 writing (which the page does itself).
 let step = 1;
@@ -43,35 +45,22 @@ async function fetchModel({ url, mb }) {
 }
 
 const sessions = {};
-let engine = 'processor';
 async function session(name) {
   const m = MODELS[name], data = await fetchModel(m);
   say('Starting up', null);
-  if (m.gpu && (await navigator.gpu?.requestAdapter().catch(() => null))) {
-    try {
-      const gpu = await import('../vendor/ort/ort.webgpu.min.mjs');
-      gpu.env.wasm.wasmPaths = here + 'vendor/ort/';
-      gpu.env.logLevel = 'error';
-      const s = await gpu.InferenceSession.create(data, { executionProviders: ['webgpu'] });
-      engine = 'graphics card';
-      return { ort: gpu, s };
-    } catch (e) { console.warn('Graphics card not usable, using the processor instead', e); }
-  }
-  return { ort: cpu, s: await cpu.InferenceSession.create(data, { executionProviders: ['wasm'] }) };
+  return ort.InferenceSession.create(data, { executionProviders: ['wasm'], ...m.options });
 }
 
 async function run(name, feeds) {
-  const { ort, s } = await (sessions[name] ??= session(name));
-  const input = {};
+  const s = await (sessions[name] ??= session(name)), input = {}, plain = {};
   for (const [k, [data, dims]] of Object.entries(feeds)) input[k] = new ort.Tensor('float32', data, dims);
-  const out = await s.run(input), plain = {};
-  for (const [k, t] of Object.entries(out)) { plain[k] = t.data; }
+  for (const [k, t] of Object.entries(await s.run(input))) plain[k] = t.data;
   return plain;
 }
 async function free(name) {
   const s = await sessions[name];
   delete sessions[name];
-  await s?.s.release();
+  await s?.release();
 }
 
 onmessage = async ({ data: { mix, instrument, full } }) => {
@@ -81,10 +70,11 @@ onmessage = async ({ data: { mix, instrument, full } }) => {
     if (full) {
       const groups = [[instrument]];
       if (instrument !== 'drums') groups.push(['bass', 'other', 'guitar', 'piano']);
-      const t = performance.now();
+      let first = null; // the time left is measured from the first finished piece, not from the download
       [stem, harmony = null] = await separate(mix, groups, run, (p) => {
-        const left = ((performance.now() - t) / 1000) * (1 / p - 1);
-        report(1, `Splitting the song into instruments, using your ${engine}${p < 1 ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
+        first ??= { at: performance.now(), p };
+        const left = p > first.p ? ((performance.now() - first.at) / 1000) * ((1 - p) / (p - first.p)) : null;
+        report(1, `Splitting the song into instruments${left ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
       });
       await free('splitter');
     }
