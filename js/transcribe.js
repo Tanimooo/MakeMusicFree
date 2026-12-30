@@ -5,6 +5,7 @@ import { pitchActivations, decodeNotes, frameTime } from './pitch.js';
 import { detectChords } from './chords.js';
 import { drumActivations, drumNotes } from './drums.js';
 import { pianoNotes } from './piano.js';
+import { steadyBeats } from './steady.js';
 
 const BLOCK = 22050; // half a second
 const loudness = (x) => Array.from({ length: Math.ceil(x.length / BLOCK) }, (_, b) => {
@@ -20,10 +21,11 @@ export function cleanStem(stem, loudest) {
 
 /**
  * mix: [left, right] at 44.1 kHz. stem: the chosen instrument alone, if it has been separated.
+ * vocals: the separated voice in mono, for the tune of a guitar arrangement.
  * run(model, feeds): runs one of the ONNX models. report(step, text, share done): step 2 is notes, 3 is beat and key.
  * windows: piano-windows.f32
  */
-export async function transcribe({ mix, stem = null, harmony = null, instrument, windows }, run, report = () => {}) {
+export async function transcribe({ mix, stem = null, harmony = null, vocals = null, instrument, windows }, run, report = () => {}) {
   const mono = toMono(mix), rest = harmony && toMono(harmony);
   let target = stem ? toMono(stem) : mono, arranged = false;
   if (stem) {
@@ -45,12 +47,25 @@ export async function transcribe({ mix, stem = null, harmony = null, instrument,
     notes = decodeNotes(act, { low: 38, high: 88 });
   }
 
-  const { beats, downbeats } = await detectBeats(mix22, run, (p) => report(3, 'Finding the beat', p));
+  const { beats, downbeats } = steadyBeats(await detectBeats(mix22, run, (p) => report(3, 'Finding the beat', p)));
   let chords = [];
   if (instrument !== 'drums') {
     // chords come from everything except voice and drums when we have it
     forChords ??= await listen(rest ? halveRate(rest) : mix22, 3, 'Working out the key and chords');
-    chords = detectChords(forChords, frameTime, beats, downbeats);
+    // in a slow song chords change between beats too, so look twice in each beat
+    const slow = beats.length > 1 && (beats.at(-1) - beats[0]) / (beats.length - 1) > 0.5;
+    const half = beats.flatMap((b, i) => (i < beats.length - 1 ? [b, (b + beats[i + 1]) / 2] : [b]));
+    chords = slow ? detectChords(forChords, frameTime, half, downbeats.map((d) => 2 * d)).filter((_, i) => i % 2 === 0)
+      : detectChords(forChords, frameTime, beats, downbeats);
   }
-  return { instrument, arranged, duration, beats, downbeats, chords, notes };
+  const heard = { instrument, arranged, duration, beats, downbeats, chords, notes };
+  if (instrument !== 'guitar') return heard;
+  // what js/arrange.js needs to write a guitar part from the whole song
+  heard.backing = rest && !arranged ? decodeNotes(forChords, { low: 38, high: 88 }) : notes;
+  heard.tune = vocals ? decodeNotes(await listen(halveRate(vocals), 3, 'Working out the tune'), { low: 38, high: 84 }) : [];
+  heard.level = beats.slice(1).map((end, b) => {
+    const part = mono.subarray(Math.round(Math.max(0, beats[b]) * 44100), Math.round(end * 44100));
+    return Math.round(10 * Math.log10(part.reduce((acc, v) => acc + v * v, 0) / (part.length || 1) + 1e-9));
+  });
+  return heard;
 }

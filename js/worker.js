@@ -85,13 +85,12 @@ async function free(name) {
 
 onmessage = async ({ data: { mix, instrument, full } }) => {
   try {
-    let stem = null, harmony = null, vocals = null, bass = null, voice = null; // voice is for the lyrics, if someone asks for them later
+    let stem = null, harmony = null, vocals = null, voice = null; // voice is for the lyrics, if someone asks for them later
     step = full ? 1 : 2;
     if (full) {
       const groups = [[instrument]];
       if (instrument !== 'drums') groups.push(['bass', 'other', 'guitar', 'piano']);
       const wanted = [...groups, { names: ['vocals'], mono: true }];
-      if (instrument === 'guitar') wanted.push({ names: ['bass'], mono: true }); // for arranging a guitar part
       let first = null; // the time left is measured from the first finished piece, not from the download
       const split = await separate(mix, wanted, run, async (p) => {
         const using = await engine('splitter');
@@ -100,14 +99,13 @@ onmessage = async ({ data: { mix, instrument, full } }) => {
         report(1, `Splitting the song into instruments, using your ${using}${left ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
       }, () => toProcessor('splitter'));
       await free('splitter');
-      if (instrument === 'guitar') [bass] = split.pop();
       const sung = split.pop();
       voice = toVoice(sung);
-      if (instrument === 'guitar') [vocals] = sung;
+      if (instrument === 'guitar') [vocals] = sung; // the tune of a guitar arrangement
       [stem, harmony = null] = split;
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
-    const result = await transcribe({ mix, stem, harmony, vocals, bass, instrument, windows }, run, report);
+    const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows }, run, report);
     // the stem goes along so the page can play it on its own
     postMessage({ type: 'done', result, stem, voice }, [...(stem ?? []), ...(voice ? [voice] : [])].map((c) => c.buffer));
   } catch (e) {

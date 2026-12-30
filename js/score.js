@@ -13,6 +13,7 @@
 // recording's own tempo. simplify is the Simplifier's position, 0 to 100.
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
+import { arrange } from './arrange.js';
 import { simplified } from './simplify.js';
 import { loudness, strokes } from './strum.js';
 
@@ -210,38 +211,50 @@ function lengths(events, grid, sustain, stop) {
 }
 
 /** result: what transcribe() returns. Gives null when there is nothing to write. */
-export function makeSheet(result, { title = '', tuning = 'standard', detail = 'normal', capo = 'auto' } = {}) {
-  const { instrument, duration } = result, tune = TUNINGS[tuning], sure = (n) => sureOf(instrument, n);
-  let notes = instrument === 'guitar' ? tidyNotes(result.notes, detail) : result.notes;
+export function makeSheet(result, { title = '', tuning = 'standard', detail = 'normal', capo = 'auto', part = usualPart(result) } = {}) {
+  const { instrument, duration } = result, tune = TUNINGS[tuning], sure = (n) => sureOf(instrument, n), arranged = part !== 'recorded';
+  const backing = result.backing ?? result.notes;
+  let notes = arranged ? tidyNotes([...backing, ...(result.tune ?? [])].sort((a, b) => a.start - b.start)) : instrument === 'guitar' ? tidyNotes(result.notes, detail) : result.notes;
   if (!notes.length) return null;
   const key = instrument === 'drums' ? null : findKey(notes);
   const grid = new Grid(result.beats, result.downbeats, notes.map((n) => n.start), duration);
+  // singing is too loose to tell triplets by, so an arrangement only has them when the whole song swings
+  if (arranged && grid.triplet.size < grid.beats.length * 0.4) grid.triplet.clear();
   const barTicks = grid.perBar * BEAT;
+
+  const beatChords = arranged ? settle(result.chords, key) : result.chords;
 
   if (instrument !== 'guitar') capo = 0;
   else if (capo === 'auto') {
     const used = new Map();
-    for (const c of result.chords) if (c) used.set(c.name, { chord: c, beats: (used.get(c.name)?.beats ?? 0) + 1 });
+    for (const c of beatChords) if (c) used.set(c.name, { chord: c, beats: (used.get(c.name)?.beats ?? 0) + 1 });
     capo = bestCapo([...used.values()], tune);
   }
   capo = +capo;
   const strings = tune.strings.map((p) => p + capo);
   if (instrument === 'guitar') notes = notes.filter((n) => n.pitch >= strings[0] && n.pitch <= strings[5] + 19 - capo);
 
-  let voices;
-  if (instrument === 'piano') voices = [notes.filter((n) => n.pitch >= 60), notes.filter((n) => n.pitch < 60)].map((v) => toEvents(v, grid));
+  let voices, first, bars;
+  if (arranged) {
+    const song = guitarPart({ tune: result.tune, backing: tidyNotes(backing), level: result.level }, beatChords, { grid, key, tuning: tune, capo, strings, style: part });
+    if (!song) return null;
+    ({ voices, first, bars } = song);
+  } else if (instrument === 'piano') voices = [notes.filter((n) => n.pitch >= 60), notes.filter((n) => n.pitch < 60)].map((v) => toEvents(v, grid));
   else voices = [toEvents(notes, grid)];
-  if (instrument === 'guitar') voices = [assignTab(voices[0], strings)];
-  const all = voices.flat();
-  if (!all.length) return null;
-  const first = Math.floor(Math.min(...all.map((e) => e.tick)) / barTicks), zero = first * barTicks;
-  const bars = Math.floor(Math.max(...all.map((e) => Math.max(e.end - 1, e.tick))) / barTicks) - first + 1;
+  if (!arranged) {
+    if (instrument === 'guitar') voices = [assignTab(voices[0], strings)];
+    const all = voices.flat();
+    if (!all.length) return null;
+    first = Math.floor(Math.min(...all.map((e) => e.tick)) / barTicks);
+    bars = Math.floor(Math.max(...all.map((e) => Math.max(e.end - 1, e.tick))) / barTicks) - first + 1;
+  }
+  const zero = first * barTicks;
   const stop = zero + bars * barTicks;
 
   // like most tab sites, guitar chords are named by the shape you hold, counted from the capo
   const chords = [];
   let last;
-  result.chords.forEach((c, b) => {
+  beatChords.forEach((c, b) => {
     const t = Math.max(0, (b * grid.split - grid.phase) * BEAT - zero);
     if (c?.name === last || t >= stop - zero) return;
     last = c?.name;
@@ -258,11 +271,50 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
     heard: grid.tempo,
     sync, loud: instrument === 'guitar' && audio ? loudness(audio, sync, grid.perBar) : null,
     chords: instrument === 'drums' ? [] : chords, shapes: {}, strum: null,
-    voices: voices.map((v) => lengths(v, grid, instrument !== 'drums', stop).map((e) => ({
+    ...(instrument === 'guitar' && { part }),
+    voices: arranged ? voices : voices.map((v) => lengths(v, grid, instrument !== 'drums', stop).map((e) => ({
       t: e.tick - zero, d: e.end - e.tick,
       n: e.tab ? e.tab.map((p) => ({ s: p.string, f: p.fret, c: sure(e.notes.find((n) => n.pitch === strings[p.string] + p.fret)) })) : e.notes.map((n) => ({ p: n.pitch, c: sure(n) })).sort((a, b) => a.p - b.p),
     }))),
   };
+}
+
+/** What to write for guitar unless someone chooses: 'recorded' (what the guitar plays), 'tune' (tune and chords) or 'strum'. */
+export const usualPart = (result) => (result.instrument === 'guitar' && result.arranged ? 'tune' : 'recorded');
+
+/** Evens out slips in the chords: a beat or two with none, and a major chord that turns minor (or back) out of key. */
+function settle(chords, key) {
+  const out = [...chords], scale = [0, 2, 4, 5, 7, 9, 11].map((d) => (d + key.sig) % 12);
+  const fits = (c) => scale.includes((c.root + (c.type.startsWith('m') && c.type !== 'maj7' ? 3 : 4)) % 12);
+  for (let a = 0, b; a < out.length; a = b) {
+    for (b = a + 1; b < out.length && out[b]?.name === out[a]?.name;) b++;
+    const before = out[a - 1], after = out[b];
+    if (!out[a] ? before && after && b - a <= 2 : !fits(out[a]) && b - a <= 4) {
+      const swap = out[a] ? [before, after].find((c) => c?.root === out[a].root && fits(c)) : before;
+      if (swap) out.fill(swap, a, b);
+    }
+  }
+  return out;
+}
+
+/** A guitar part made from the whole song. */
+function guitarPart(heard, beatChords, { grid, key, tuning, capo, strings, style }) {
+  const barTicks = grid.perBar * BEAT, exact = (s) => (grid.position(s) - grid.phase) * BEAT;
+  const runs = [];
+  beatChords.forEach((chord, b) => {
+    const t = (b * grid.split - grid.phase) * BEAT, end = t + grid.split * BEAT;
+    if (runs.at(-1)?.chord?.name === chord?.name && runs.length) runs.at(-1).end = end; else runs.push({ t, end, chord });
+  });
+  const played = [...runs.filter((r) => r.chord).flatMap((r) => [r.t, r.end - 1]), ...(heard.tune ?? []).filter((n) => n.amp > 0.5).map((n) => exact(n.start))];
+  if (!played.length) return null;
+  const first = Math.max(Math.floor(Math.min(...played) / barTicks), -1), bars = Math.floor(Math.max(...played) / barTicks) - first + 1, zero = first * barTicks;
+  const chords = runs.map((r) => ({ ...r, t: Math.max(0, r.t - zero), end: r.end - zero })).filter((r) => r.end > 0);
+  const scale = new Set([0, 2, 4, 5, 7, 9, 11].map((d) => (d + key.sig) % 12));
+  let events = arrange(heard, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, from: (grid.phase + zero / BEAT) / grid.split, split: grid.split, bars, chords, tuning, capo, strings, scale, style });
+  if (!events.length) return null;
+  const skip = Math.floor(events[0].t / barTicks); // start where the music does
+  events = events.map((e) => ({ ...e, t: e.t - skip * barTicks, end: e.end - skip * barTicks }));
+  return { first: first + skip, bars: bars - skip, voices: [events.map((e) => ({ t: e.t, d: e.end - e.t, n: e.notes.map(({ s, f, c }) => ({ s, f, c })), ...(e.stroke && { stroke: e.stroke }) }))] };
 }
 
 const odds = (x) => 1 / (1 + Math.exp(-x));
@@ -304,13 +356,13 @@ export function pieces(t, len, sheet) {
 function writeVoice(events, sheet, write, chords) {
   const barTicks = sheet.perBar * BEAT, stop = sheet.bars * barTicks;
   const lines = Array.from({ length: sheet.bars }, () => []);
-  const pending = chords.filter((c) => c.name);
+  const pending = chords.filter((c) => c.name), strummed = events.some((e) => e.stroke);
   let at = 0;
   const put = (t, len, ev) => pieces(t, len, sheet).forEach((p, i) => {
     let name = null;
     while (pending.length && pending[0].t <= p.t) name = pending.shift().name;
     const [value, fx = ''] = p.text.split(/ (?=\{)/);
-    const extra = [fx.slice(1, -1), name ? `ch "${clean(name)}"` : '', ev?.stroke && !i ? `${ev.stroke.toLowerCase() === 'd' ? 'bd' : 'bu'} dy ${ev.stroke < 'a' ? 'ff' : 'p'}` : ''].filter(Boolean).join(' ');
+    const extra = [fx.slice(1, -1), name ? `ch "${clean(name)}"` : '', ev?.stroke && !i ? `${ev.stroke.toLowerCase() === 'd' ? 'bd' : 'bu'} dy ${ev.stroke < 'a' ? 'ff' : 'p'}` : strummed && ev && !i ? 'dy mf' : ''].filter(Boolean).join(' ');
     lines[Math.floor(p.t / barTicks)].push(`${ev ? write(ev, i > 0) : 'r'}.${value}${extra ? ` {${extra}}` : ''}`);
   });
   for (const ev of events) {
