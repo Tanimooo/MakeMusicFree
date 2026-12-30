@@ -7,8 +7,11 @@
 // t and d are start and length in ticks, 12 to a beat, and t = 0 is the first bar line.
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
 // Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
+// sync has [start, end] in seconds of the recording for each beat (null for bars added by hand), and heard is the
+// recording's own tempo. simplify is the Simplifier's position, 0 to 100.
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
+import { simplified } from './simplify.js';
 
 export const TUNINGS = {
   standard: { label: 'Standard (E A D G B E)', strings: [40, 45, 50, 55, 59, 64], shift: 0 },
@@ -68,6 +71,14 @@ export class Grid {
     let lo = 0, hi = n - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (b[m] <= t) lo = m; else hi = m; }
     return lo + (t - b[lo]) / (b[hi] - b[lo]);
+  }
+  /** Beat number to its time in seconds, evened out over the beats around it because detected beats jitter a little. */
+  time(i) {
+    const b = this.beats, last = b.length - 1;
+    if (i < 0) return b[0] + i * this.gap;
+    if (i > last) return b[last] + (i - last) * this.gap;
+    const r = Math.min(2, i, last - i), near = b.slice(i - r, i + r + 1);
+    return near.reduce((sum, t) => sum + t, 0) / near.length;
   }
   step(beat) { return this.triplet.has(beat) ? 4 : 3; }
   /** Time to the nearest grid tick; tick 0 is a bar line. */
@@ -197,7 +208,7 @@ function lengths(events, grid, sustain, stop) {
 
 /** result: what transcribe() returns. Gives null when there is nothing to write. */
 export function makeSheet(result, { title = '', tuning = 'standard', detail = 'normal', capo = 'auto' } = {}) {
-  const { instrument, duration } = result, tune = TUNINGS[tuning];
+  const { instrument, duration } = result, tune = TUNINGS[tuning], sure = (n) => sureOf(instrument, n);
   let notes = instrument === 'guitar' ? tidyNotes(result.notes, detail) : result.notes;
   if (!notes.length) return null;
   const key = instrument === 'drums' ? null : findKey(notes);
@@ -239,6 +250,8 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
     tempo: grid.tempo, perBar: grid.perBar, guessedBeats: !!grid.guessed,
     key: key && { name: key.name, signature: key.signature },
     triplets: [...grid.triplet].map((b) => b - grid.phase - zero / BEAT),
+    heard: grid.tempo,
+    sync: Array.from({ length: bars * grid.perBar }, (_, b) => [0, 1].map((k) => +grid.time(b + k + grid.phase + zero / BEAT).toFixed(3))),
     chords: instrument === 'drums' ? [] : chords,
     voices: voices.map((v) => lengths(v, grid, instrument !== 'drums', stop).map((e) => ({
       t: e.tick - zero, d: e.end - e.tick,
@@ -247,7 +260,17 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
   };
 }
 
-const sure = (n) => Math.round(Math.min(1, n.amp) * 100) / 100;
+const odds = (x) => 1 / (1 + Math.exp(-x));
+/**
+ * How sure we are of a detected note, 0 to 1. The weights were fitted to recordings with known notes: 16 from
+ * GuitarSet, and 4 from MAESTRO with guitar and drums mixed in to stand for a rough split. Drums keep the model's own level.
+ */
+const SURE = {
+  guitar: (n) => odds(8 * n.amp + (n.attack === null || n.attack === undefined ? 4.2 : 7 * n.attack) - 8.9),
+  piano: (n) => (n.fit === undefined ? n.amp : odds(1.06 * n.fit + 8.34 * n.amp - 5.7)),
+  drums: (n) => (n.amp - 0.25) / 0.6,
+};
+const sureOf = (instrument, n) => Math.round(Math.max(0, Math.min(1, SURE[instrument](n))) * 100) / 100;
 
 export const stepAt = (sheet, t) => (sheet.triplets.includes(Math.floor(t / BEAT)) ? 4 : 3);
 
@@ -317,7 +340,7 @@ const clean = (s) => String(s).replace(/["\\\n]/g, "'");
 
 /** The voices to write: every note, or one held chord at a time. view: 'full' or 'chords' */
 export function shownVoices(sheet, view) {
-  if (view !== 'chords' || sheet.instrument === 'drums') return sheet.voices;
+  if (view !== 'chords' || sheet.instrument === 'drums') return simplified(sheet).voices;
   if (sheet.instrument === 'guitar') {
     return [strums(sheet, (c) => c && chordFrets(c, TUNINGS[sheet.tuning])?.map((f, s) => ({ s, f })).filter((n) => n.f !== null))];
   }

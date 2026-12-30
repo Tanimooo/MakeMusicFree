@@ -14,6 +14,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
+- `js/simplify.js`: hides notes the detection was unsure about, only when the sheet is drawn or exported
+- `js/mixer.js`, `mixer.css`: plays the recording and its separated stem in step with the score
 - `js/musicxml.js`, `js/export.js`: exports
 - `test/`: run with `npm test`; checks that MusicXML, MIDI and Guitar Pro hold the same notes as the sheet
 - `models/`: the detection models; `tools/export_models.py` rebuilds piano and drums
@@ -21,6 +23,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 
 ## The sheet format
 `{ instrument, title, tempo, perBar, bars, key, capo, tuning, triplets, chords: [{t, name}], voices: [[{t, d, n}]] }`
+
+Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
 
 `t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. Piano has two voices, right hand then left.
 

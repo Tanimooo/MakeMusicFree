@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="mixer.css">
 </head>
 <body>
 <svg hidden>
@@ -145,13 +146,23 @@
           <label class="hear"><input id="hear" type="checkbox" checked> Hear notes as you edit</label>
           <label>Tempo <input id="tempo" type="number" min="30" max="300"></label>
           <label data-for="guitar piano">Show <select id="view"><option value="full">Every note</option><option value="chords">Chords only</option></select></label>
-          <label data-for="guitar" data-raw>Detail <select id="detail"><option value="simple">Fewer notes</option><option value="normal" selected>Normal</option><option value="full">More notes</option></select></label>
+          <label data-for="guitar" data-raw>Detail <select id="detail"><option value="normal" selected>Normal</option><option value="full">More notes</option></select></label>
           <label data-for="guitar" data-raw>Tuning <select id="tuning"></select></label>
           <label data-for="guitar" data-raw>Capo <select id="capo"></select></label>
         </div>
         <div id="editor" hidden></div>
       </div>
       <p id="note" role="status"></p>
+      <div id="mixer" class="frame" role="group" aria-label="Mixer">
+        <div class="tracks">
+          <div class="track" data-track="original"><button type="button" class="key" data-do="on" aria-pressed="false">Original audio</button><button type="button" class="key" data-do="solo" aria-pressed="false" aria-label="Solo the original audio">Solo</button></div>
+          <div class="track" data-track="stem"><button type="button" class="key" data-do="on" aria-pressed="false">Separated stem</button><button type="button" class="key" data-do="solo" aria-pressed="false" aria-label="Solo the separated stem">Solo</button></div>
+          <div class="track" data-track="synth"><button type="button" class="key" data-do="on" aria-pressed="true">Tab synth</button><button type="button" class="key" data-do="solo" aria-pressed="false" aria-label="Solo the tab synth">Solo</button></div>
+        </div>
+        <label class="simplifier"><span>Simplifier</span> <input id="simplify" type="range" min="0" max="100" step="5" value="0" aria-describedby="simplify-info"></label>
+        <span id="simplify-info" class="mono"></span>
+        <p id="mixer-info"></p>
+      </div>
       <div id="paper" class="frame"><div id="score"></div><div id="selected" hidden></div><div id="selected-note" hidden></div></div>
     </section>
 
