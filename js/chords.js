@@ -64,7 +64,11 @@ export function detectChords({ note, T }, frameTime, beats, downbeats) {
       emit[s] = norm > 0.15 ? dot / norm + 0.45 * lowNote(bass[b], CHORDS[s]) - COST[CHORDS[s].type] - 0.05 * outside[s] : 0;
     }
     emit[S] = norm > 0.15 ? 0.3 : 0.9; // "no chord"
-    const change = isDown.has(b) ? 0.15 : 0.5;
+    if (norm > 0.15) { // a beat with only one or two different notes says little about the chord
+      const sum = all[b].reduce((x, y) => x + y, 0), sure = Math.min(1, Math.max(0.1, (sum / norm) ** 2 - 1));
+      for (let s = 0; s <= S; s++) emit[s] *= sure;
+    }
+    const change = isDown.has(b) ? 0.1 : 0.5;
     let best = 0;
     for (let s = 1; s <= S; s++) if (score[s] > score[best]) best = s;
     const next = new Float64Array(S + 1), from = new Int16Array(S + 1);
