@@ -21,7 +21,7 @@ TYPES = {'': [0, 4, 7], 'm': [0, 3, 7], '7': [0, 4, 7, 10], 'm7': [0, 3, 7, 10],
 MAJOR, MINOR = [0, 2, 4, 5, 7, 9, 11], [0, 2, 3, 5, 7, 8, 10]
 # scale steps above the key note, with a chord type
 LOOPS = {
-    'major': ['0 7 9m 5', '9m 5 0 7', '0 9m 5 7', '0 5 7 5', '0 4m 5 7', '2m 7 0 0', '0 5 9m 7', '0 7 5 5', '0 7/11 9m 5', '5 7 0 9m', '0 4 5 5m', '0 10 5 0'],
+    'major': ['0 7 9m 5', '9m 5 0 7', '0 9m 5 7', '0 5 7 5', '0 4m 5 7', '2m 7 0 0', '0 5 9m 7', '0 7 5 5', '0 7/11 9m 5', '5 7 0 9m', '0 4 5 5m', '0 10 5 0', '0 7/11 9m 0/7 5 0/4 2m 7', '0 7/11 9m 5', '0 2/6 5 7', '0 5/0 7/0 0', '9m 5 0/4 7/11'],
     'minor': ['0m 8 3 10', '0m 5m 10 3', '0m 10 8 7', '0m 8 5m 7', '0m 3 10 5', '0m 5m 0m 7'],
     'rich': ['2m7 7:7 0maj7 9m7', '0maj7 5maj7 2m7 7:7', '0add9 5sus2 9m7 7sus4', '0 0sus4 5 7sus4', '9m7 2m7 7:7 0maj7', '0 11dim 9m 5maj7'],
 }
@@ -94,6 +94,9 @@ class Song:
         # a quiet part without drums and a half-time part, as real songs have
         self.quiet = int(r.choice([0, 0, 4])) if kind in ('full', 'beats') else 0
         self.half = self.bars - 4 if kind in ('full', 'beats', 'drums') and r.random() < 0.25 else self.bars
+        self.turned = float(r.choice([0, 0, 0.3, 0.5]))  # how often another note than the root is lowest
+        self.thin = float(r.choice([0, 0, 0.25, 0.5]))  # how often the player leaves notes of the chord out
+        self.extra = float(r.choice([0, 0, 0.3, 0.6]))  # how often notes outside the chord pass through
         self.make_chords()
 
     def at(self, beat):
@@ -104,6 +107,13 @@ class Song:
     def play(self, part, program, beat, length, pitch, loud, late=0.0):
         t = max(0, self.at(beat) + late + self.rng.normal(0, self.loose))
         self.parts.setdefault(part, {'program': int(program), 'notes': []})['notes'].append([t, max(t + 0.05, self.at(beat + length)), int(pitch), int(np.clip(loud + self.rng.normal(0, 6), 25, 125))])
+
+    def passing(self, part, program, c, low, high, loud=74):
+        """Notes of the key that are not in the chord, as players add between the chords."""
+        r = self.rng
+        if r.random() >= self.extra: return
+        scale = [(self.key + s) % 12 for s in (MINOR if self.mode == 'minor' else MAJOR)]
+        for _ in range(int(r.integers(1, 4))): self.play(part, program, c['beat'] + int(r.integers(1, c['len'] * 2)) / 2, 0.5, int(r.choice([p for p in range(low, high) if p % 12 in scale])), loud)
 
     def make_chords(self):
         r = self.rng
@@ -116,6 +126,7 @@ class Song:
             loop = loops[(beat * 2 // total) % 2]
             c = chord(loop[i % len(loop)], self.key)
             if self.power and c['type'] in ('', 'm'): c['type'] = '5'
+            elif c['bass'] is None and c['type'] in ('', 'm', '7', 'm7') and r.random() < self.turned: c['bass'] = (c['root'] + TYPES[c['type']][int(r.choice([1, 1, 2]))]) % 12
             n = min(pace, total - beat)
             if n == 4 and i % 4 == 3 and r.random() < 0.3: n = 2  # a quick change at the end of the line
             self.chords.append({'beat': beat, 'len': n, **c})
@@ -128,6 +139,11 @@ class Song:
         for c in self.chords:
             f = c.setdefault('frets', frets(c, r))
             on = [(s, STRINGS[s] + v) for s, v in enumerate(f) if v is not None]
+            if c['bass'] is not None:
+                low = 40 + (c['bass'] - 4) % 12
+                on = [(0, low)] + [(s, p) for s, p in on if p > low and s > 0]
+            if r.random() < self.thin and len(on) > 3: on = on[:1] + [q for q in on[1:] if r.random() < 0.6]
+            self.passing(part, program, c, 52, 72)
             if picked:
                 order = [0, 2, 3, 4, 3, 2] if self.per_bar == 3 else [0, 2, 3, 4, 3, 4, 3, 2]
                 for k in range(c['len'] * 2):
@@ -149,6 +165,8 @@ class Song:
             steps = TYPES[c['type']]
             hand = sorted(55 + (c['root'] + s - 7) % 12 for s in steps)
             low = 36 + (c['root'] if c['bass'] is None else c['bass'])
+            if r.random() < self.thin: hand = [p for p in hand if r.random() < 0.6] or hand[:1]
+            self.passing(part, program, c, 57, 77)
             if style != 'boom': self.play(part, program, c['beat'], c['len'] if style != 'skank' else 0.9, low, 80)
             if style == 'block': [self.play(part, program, c['beat'], c['len'], p, 74) for p in hand]
             elif style == 'pulse': [self.play(part, program, c['beat'] + b, 0.9, p, 76 if b % 2 == 0 else 66) for b in range(c['len']) for p in hand]
@@ -159,18 +177,22 @@ class Song:
                     if b == 0 or (self.per_bar == 4 and b == 2): self.play(part, program, c['beat'] + b, 0.9, low, 84)
                     else: [self.play(part, program, c['beat'] + b, 0.7, p, 70) for p in hand]
             elif style == 'roll':
-                for k in range(c['len'] * 3): self.play(part, program, c['beat'] + k / 3, 1 / 3, (hand + [hand[0] + 12])[[0, 1, 2, -1, 2, 1][k % 6]], 72)
+                for k in range(c['len'] * 3): self.play(part, program, c['beat'] + k / 3, 1 / 3, ([*hand, *hand, *hand][:3] + [hand[0] + 12])[[0, 1, 2, -1, 2, 1][k % 6]], 72)
             else:
-                for k in range(c['len'] * 2): self.play(part, program, c['beat'] + k / 2, 0.5, (hand + [hand[0] + 12])[[0, 1, 2, -1, 2, 1][k % 6]], 72)
+                for k in range(c['len'] * 2): self.play(part, program, c['beat'] + k / 2, 0.5, ([*hand, *hand, *hand][:3] + [hand[0] + 12])[[0, 1, 2, -1, 2, 1][k % 6]], 72)
 
     def bass(self):
         r = self.rng
-        style, prog = int(r.integers(3)), int(r.choice([32, 33, 34, 38]))
-        for c in self.chords:
+        style, prog = int(r.integers(5)), int(r.choice([32, 33, 34, 38]))
+        pedal = 28 + (self.key - 4) % 12
+        for i, c in enumerate(self.chords):
             low = 28 + ((c['root'] if c['bass'] is None else c['bass']) - 4) % 12
             for b in range(c['len']):
                 if style == 0 and b: continue
                 p = low + (7 if style == 2 and b == 2 and c['type'] != 'dim' else 0)
+                if style == 3 and b: p = low + int(r.choice(TYPES[c['type']]))  # walking, stepping into the next chord
+                if style == 3 and b == c['len'] - 1 and b: p = 28 + (self.chords[(i + 1) % len(self.chords)]['root'] - 4) % 12 + int(r.choice([-1, 1, -2, 2]))
+                if style == 4 and self.extra and i % 4 == 1: p = pedal  # stays on the key note under one chord
                 self.play('bass', prog, c['beat'] + b, c['len'] if style == 0 else 0.95, p, 90)
 
     def tune(self, part='voice', program=53, rate=0.7, low=60):

@@ -1,7 +1,8 @@
 // The whole pipeline: audio in, notes + beats + chords out. Runs in the page's worker and in the tests.
 import { toMono, halveRate } from './dsp.js';
-import { detectBeats } from './beats.js';
+import { detectBeats, pairBars, usualCount } from './beats.js';
 import { pitchActivations, decodeNotes, frameTime } from './pitch.js';
+import { guitarNotes } from './guitarnet.js';
 import { detectChords } from './chords.js';
 import { drumActivations, drumNotes } from './drums.js';
 import { pianoNotes } from './piano.js';
@@ -44,10 +45,11 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   } else {
     const act = await listen(target === mono ? mix22 : halveRate(target), 2, 'Listening to the guitar');
     if (target === (rest ?? mono)) forChords = act; // no need to listen to the same thing twice
-    notes = decodeNotes(act, { low: 38, high: 88 });
+    notes = guitarNotes(act);
   }
 
-  const { beats, downbeats } = steadyBeats(await detectBeats(mix22, run, (p) => report(3, 'Finding the beat', p)));
+  const counted = usualCount(steadyBeats(await detectBeats(mix22, run, (p) => report(3, 'Finding the beat', p)))), { beats } = counted;
+  let { downbeats } = counted;
   let chords = [];
   if (instrument !== 'drums') {
     // chords come from everything except voice and drums when we have it
@@ -58,10 +60,11 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
     chords = slow ? detectChords(forChords, frameTime, half, downbeats.map((d) => 2 * d)).filter((_, i) => i % 2 === 0)
       : detectChords(forChords, frameTime, beats, downbeats);
   }
+  downbeats = pairBars({ beats, downbeats }, chords);
   const heard = { instrument, arranged, duration, beats, downbeats, chords, notes };
   if (instrument !== 'guitar') return heard;
   // what js/arrange.js needs to write a guitar part from the whole song
-  heard.backing = rest && !arranged ? decodeNotes(forChords, { low: 38, high: 88 }) : notes;
+  heard.backing = rest ? decodeNotes(forChords, { low: 38, high: 88 }) : notes;
   heard.tune = vocals ? decodeNotes(await listen(halveRate(vocals), 3, 'Working out the tune'), { low: 38, high: 84 }) : [];
   heard.level = beats.slice(1).map((end, b) => {
     const part = mono.subarray(Math.round(Math.max(0, beats[b]) * 44100), Math.round(end * 44100));

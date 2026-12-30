@@ -31,10 +31,14 @@ if (isMainThread) {
       if (!fs.existsSync(path.join(dir, `${name}.f32`))) continue;
       const b = fs.readFileSync(path.join(dir, `${name}.f32`)), a = new Float32Array(b.buffer, b.byteOffset, b.length / 4);
       const act = await pitchActivations(halveRate(toMono([a.slice(0, a.length / 2), a.slice(a.length / 2)])), run);
-      const beats = truth.beats.map((t) => t + (Math.random() - 0.5) * 0.04), { x, level } = beatNotes(act, frameTime, beats);
+      const whole = truth.beats.map((t) => t + (Math.random() - 0.5) * 0.04), half = whole.flatMap((b, i) => (i < whole.length - 1 ? [b, (b + whole[i + 1]) / 2] : [b]));
+      // slow songs are looked at twice in each beat
+      for (const [turn, beats] of (whole[1] - whole[0] > 0.5 ? [whole, half] : [whole]).entries()) {
+      const { x, level } = beatNotes(act, frameTime, beats);
       for (let i = 0; i < level.length; i++) {
         const mid = (beats[i] + beats[i + 1]) / 2, c = truth.chords.find((q) => q.start <= mid && mid < q.end);
-        rows.push(...x.subarray(i * WIDTH, (i + 1) * WIDTH), level[i], id * 2 + (name === 'mix' ? 0 : 1), c ? c.root : -1, c ? TYPES.indexOf(c.type) : -1);
+        rows.push(...x.subarray(i * WIDTH, (i + 1) * WIDTH), level[i], id * 4 + turn * 2 + (name === 'mix' ? 0 : 1), c ? c.root : -1, c ? TYPES.indexOf(c.type) : -1);
+      }
       }
     }
     parentPort.postMessage(Float32Array.from(rows).buffer);

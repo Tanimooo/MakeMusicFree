@@ -1,5 +1,5 @@
 // Chord names, worked out from which notes sound during each beat.
-import { KINDS, beatNotes, chordOdds } from './chordnet.js';
+import { KINDS, WIDTH, beatNotes, chordOdds } from './chordnet.js';
 import * as saved from './chordweights.js';
 const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const FLATS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -10,17 +10,27 @@ export function spell({ root, type, bass }, sig) {
   const name = (n) => table[((n % 12) + 12) % 12];
   return name(root) + type + (bass === undefined ? '' : `/${name(bass)}`);
 }
+const SCALE = [0, 2, 4, 5, 7, 9, 11];
 const CHORDS = [];
 for (let r = 0; r < 12; r++) for (const type of KINDS) CHORDS.push({ root: r, type, name: NAMES[r] + type });
+const STEPS = { '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], sus4: [0, 5, 7], sus2: [0, 2, 7], add9: [0, 2, 4, 7], 5: [0, 7], dim: [0, 3, 6] };
 
-/** What it costs to change chord on a bar line or elsewhere, and how much sound a beat needs to have a chord at all. */
-export const TUNE = { down: 1, beat: 4, quiet: 0.2, trust: 1 };
+/**
+ * What it costs to change chord on a bar line or elsewhere, how much sound a beat needs to have a chord at all, how much
+ * the network counts, and what each note outside the key costs.
+ */
+export const TUNE = { down: 1, beat: 4, quiet: 0.2, trust: 0.7, key: 1 };
 
 /** One chord (or null) per beat. A small network says how likely each chord is in each beat, then the best way through the song is picked. */
 export function detectChords(act, frameTime, beats, downbeats) {
   const { x, level } = beatNotes(act, frameTime, beats), nB = level.length;
   if (nB < 1) return [];
   const odds = chordOdds(x, saved), S = CHORDS.length, isDown = new Set(downbeats);
+  // the key: chords that fit it are more likely
+  const all = new Float64Array(12);
+  for (let i = 0; i < x.length; i++) if (i % WIDTH < 36) all[i % 12] += x[i];
+  const fit = Array.from(all, (_, k) => SCALE.reduce((sum, d) => sum + all[(k + d) % 12], 0)), key = fit.indexOf(Math.max(...fit));
+  const outside = CHORDS.map((c) => STEPS[c.type].filter((d) => !SCALE.includes((c.root + d - key + 24) % 12)).length);
   let score = new Float64Array(S + 1);
   const back = [];
   for (let b = 0; b < nB; b++) {
@@ -31,7 +41,7 @@ export function detectChords(act, frameTime, beats, downbeats) {
     for (let s = 0; s <= S; s++) {
       const stay = score[s] >= score[best] - change;
       from[s] = stay ? s : best;
-      next[s] = (stay ? score[s] : score[best] - change) + (s === S ? (silent ? 0 : -8) : silent ? -2 : TUNE.trust * Math.max(-8, odds[b * S + s]));
+      next[s] = (stay ? score[s] : score[best] - change) + (s === S ? (silent ? 0 : -8) : silent ? -2 : TUNE.trust * Math.max(-8, odds[b * S + s]) - TUNE.key * outside[s]);
     }
     back.push(from);
     score = next;

@@ -53,7 +53,7 @@ export function decodeNotes({ note, onset, T }, { onsetT = 0.5, frameT = 0.3, mi
   const add = (a, b, k, attack) => {
     let s = 0;
     for (let t = a; t < b; t++) s += note[at(t, k)];
-    notes.push({ start: frameTime(a), end: frameTime(b), pitch: k + LOW, amp: s / (b - a), attack });
+    notes.push({ start: frameTime(a), end: frameTime(b), pitch: k + LOW, amp: s / (b - a), attack, from: a, long: b - a });
   };
   const wipe = (t, k) => {
     left[at(t, k)] = 0;
@@ -96,10 +96,11 @@ export function decodeNotes({ note, onset, T }, { onsetT = 0.5, frameT = 0.3, mi
 
 const OVERTONES = [12, 19, 24, 28, 31];
 /** How much to keep, tuned on 20 real recordings from GuitarSet. Guitar strings ring, which the model often mistakes for new notes. */
-export const DETAIL = { simple: { attack: 0.7, amp: 0.45 }, normal: { attack: 0.55, amp: 0.4 }, full: { attack: 0.5, amp: 0.3 } };
+export const DETAIL = { simple: { attack: 0.7, amp: 0.45, sure: 0.75 }, normal: { attack: 0.55, amp: 0.4, sure: 0.5 }, full: { attack: 0.5, amp: 0.3, sure: 0.3 } };
 
 export function tidyNotes(notes, detail = 'normal') {
-  const { attack, amp } = DETAIL[detail];
+  const { attack, amp, sure } = DETAIL[detail];
+  if (notes.some((n) => n.sure !== undefined)) return notes.filter((n) => n.sure === undefined || n.sure >= sure); // js/guitarnet.js has judged them
   const list = notes.filter((n) => n.amp >= amp && (n.attack === null || n.attack >= attack));
   return list.filter((x, i) => {
     for (let dir = -1; dir <= 1; dir += 2) {

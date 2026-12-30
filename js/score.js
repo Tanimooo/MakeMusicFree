@@ -323,7 +323,7 @@ const odds = (x) => 1 / (1 + Math.exp(-x));
  * GuitarSet, and 4 from MAESTRO with guitar and drums mixed in to stand for a rough split. Drums keep the model's own level.
  */
 const SURE = {
-  guitar: (n) => odds(8 * n.amp + (n.attack === null || n.attack === undefined ? 4.2 : 7 * n.attack) - 8.9),
+  guitar: (n) => n.sure ?? odds(8 * n.amp + (n.attack === null || n.attack === undefined ? 4.2 : 7 * n.attack) - 8.9),
   piano: (n) => (n.fit === undefined ? n.amp : odds(1.06 * n.fit + 8.34 * n.amp - 5.7)),
   drums: (n) => (n.amp - 0.25) / 0.6,
 };
