@@ -1,8 +1,8 @@
-// The opening screen: menu, ticker, headline that drifts as you scroll, and strings you can brush with the pointer.
+// The opening screen: menu, ticker, drifting headline, stickers, and the deck's waveform and recording player.
 const $ = (s) => document.querySelector(s);
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-for (const p of document.querySelectorAll('.ticker p')) p.textContent = 'Guitar tab  ———  Piano sheet music  ———  Drum charts  ———  Edit every note  ———  No account, no price  ———  '.repeat(6);
+$('.ticker p').textContent = 'guitar tab  /  piano sheet music  /  drum charts  /  tweak the tempo  /  fix any note  /  grab the MIDI or PDF  /  '.repeat(6);
 
 const menu = $('#menu'), button = $('#menu-button');
 function toggle(open) {
@@ -16,50 +16,87 @@ menu.addEventListener('click', (e) => { if (e.target.closest('a')) toggle(false)
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.inert) { toggle(false); button.focus(); } });
 $('#content').addEventListener('click', () => { if (!menu.inert) toggle(false); });
 
-const words = [...document.querySelectorAll('h1 b')];
-words.forEach((w, i) => { w.style.animationDelay = `${i * 70}ms`; });
-
-const top = $('#top'), svg = $('#strings');
-const strings = Array.from({ length: 6 }, (_, i) => {
-  const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  el.setAttribute('stroke-width', 1 + i * 0.45);
-  svg.append(el);
-  return { el, y: 0, x: 0, amp: 0, phase: 0 };
-});
-let W = 0, H = 0, frame = 0, before = null;
-const draw = (s) => s.el.setAttribute('d', `M0 ${s.y} Q${s.x} ${s.y + 2 * s.amp * Math.cos(s.phase)} ${W} ${s.y}`);
-function measure() {
-  W = top.clientWidth; H = top.clientHeight;
-  strings.forEach((s, i) => { s.y = H * (0.17 + i * 0.132); s.x = W / 2; draw(s); });
-}
-new ResizeObserver(measure).observe(top);
-function tick() {
-  frame = 0;
-  let moving = false;
-  strings.forEach((s, i) => {
-    if (s.amp < 0.3) { if (s.amp) { s.amp = 0; draw(s); } return; }
-    s.amp *= 0.965; s.phase += 0.95 - i * 0.08; draw(s); moving = true;
-  });
-  if (moving) frame = requestAnimationFrame(tick);
-}
-function pluck(s, x, force) {
-  s.x = x; s.amp = Math.min(26, force); s.phase = 0;
-  frame ||= requestAnimationFrame(tick);
-}
 if (!still) {
-  top.addEventListener('pointermove', (e) => {
-    const box = top.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
-    if (before !== null) for (const s of strings) if ((before - s.y) * (y - s.y) < 0) pluck(s, x, 7 + Math.abs(y - before));
-    before = y;
-  });
-  top.addEventListener('pointerleave', () => { before = null; });
-  setTimeout(() => strings.forEach((s, i) => setTimeout(() => pluck(s, W * 0.3, 16), i * 80)), 350);
-  // each word lags a little differently behind the scroll, then settles
-  let last = scrollY, lag = 0, running = false;
-  const settle = () => {
-    lag += (scrollY - last) * 0.25; last = scrollY; lag *= 0.86;
-    words.forEach((w, i) => w.style.setProperty('--lag', `${(lag * [0.15, 0.7, 0.4][i % 3] * (i < 3 ? 1 : -1)).toFixed(1)}px`));
-    if (Math.abs(lag) > 0.2) requestAnimationFrame(settle); else { running = false; words.forEach((w) => w.style.removeProperty('--lag')); }
-  };
-  addEventListener('scroll', () => { if (!running && scrollY < H) { running = true; requestAnimationFrame(settle); } }, { passive: true });
+  const words = document.querySelectorAll('h1 b');
+  const drift = () => words.forEach((w, i) => w.style.setProperty('--lag', `${(Math.min(scrollY, innerHeight) * [-0.05, 0.09, 0.03, -0.07][i]).toFixed(1)}px`));
+  addEventListener('scroll', drift, { passive: true });
+  drift();
 }
+
+// stickers can be peeled off and moved with a mouse
+for (const s of document.querySelectorAll('.stickers .sticker')) {
+  let x = 0, y = 0;
+  s.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') s.setPointerCapture(e.pointerId); });
+  s.addEventListener('pointermove', (e) => {
+    if (!s.hasPointerCapture(e.pointerId)) return;
+    s.style.translate = `${x += e.movementX}px ${y += e.movementY}px`;
+  });
+}
+
+// ------------------------------------------------------------------ the deck
+
+const file = $('#file'), deck = $('#deck'), busy = $('#busy'), listen = $('#listen'), seek = $('#seek'), canvas = $('#wave');
+const audio = new Audio();
+let peaks = [];
+const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function drawWave() {
+  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio || 1, g = canvas.getContext('2d');
+  if (!w) return;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  g.scale(dpr, dpr);
+  const css = getComputedStyle(document.documentElement), count = Math.floor(w / 5), at = audio.duration ? audio.currentTime / audio.duration : 0;
+  for (let i = 0; i < count; i++) {
+    const from = Math.floor(i * peaks.length / count), to = Math.max(from + 1, Math.floor((i + 1) * peaks.length / count));
+    const tall = Math.max(3, Math.max(...peaks.slice(from, to)) * h);
+    g.fillStyle = css.getPropertyValue(i / count < at ? '--cobalt' : '--ink');
+    g.fillRect(i * 5, (h - tall) / 2, 3, tall);
+  }
+}
+new ResizeObserver(drawWave).observe(canvas);
+
+function showTime() {
+  const total = audio.duration || 0;
+  $('#clock').textContent = `${time(audio.currentTime)} / ${time(total)}`;
+  seek.value = total ? audio.currentTime / total : 0;
+  seek.setAttribute('aria-valuetext', `${time(audio.currentTime)} of ${time(total)}`);
+  drawWave();
+}
+const spin = () => deck.classList.toggle('spinning', !busy.hidden || !audio.paused);
+
+document.addEventListener('song', ({ detail }) => {
+  audio.pause();
+  if (audio.src) URL.revokeObjectURL(audio.src);
+  $('#tape').hidden = !detail;
+  if (!detail) { audio.removeAttribute('src'); return; }
+  const { samples } = detail, size = Math.ceil(samples.length / 400);
+  peaks = Array.from({ length: Math.ceil(samples.length / size) }, (_, i) => {
+    let top = 0;
+    for (let j = i * size; j < Math.min(samples.length, (i + 1) * size); j += 8) top = Math.max(top, Math.abs(samples[j]));
+    return top;
+  });
+  const loudest = Math.max(...peaks) || 1;
+  peaks = peaks.map((p) => p / loudest);
+  audio.src = URL.createObjectURL(detail.file);
+  showTime();
+});
+listen.addEventListener('click', () => { if (audio.paused) { window.api?.pause(); audio.play().catch(() => {}); } else audio.pause(); });
+for (const type of ['play', 'pause']) audio.addEventListener(type, () => { listen.textContent = audio.paused ? 'Listen' : 'Pause'; spin(); });
+for (const type of ['timeupdate', 'loadedmetadata', 'seeked']) audio.addEventListener(type, showTime);
+seek.addEventListener('input', () => { if (audio.duration) audio.currentTime = seek.value * audio.duration; });
+$('#play').addEventListener('click', () => audio.pause());
+
+// no swapping songs while one is being written out
+new MutationObserver(() => { file.disabled = !busy.hidden; deck.classList.toggle('running', !busy.hidden); spin(); }).observe(busy, { attributes: true, attributeFilter: ['hidden'] });
+
+// a song can be dropped anywhere; js/app.js handles drops on the cassette itself
+for (const type of ['dragover', 'dragleave', 'drop']) document.addEventListener(type, (e) => {
+  if (!e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault();
+  $('#top').classList.toggle('over', type === 'dragover' && !file.disabled);
+  if (type !== 'drop' || file.disabled || e.target.closest?.('#drop') || !e.dataTransfer.files.length) return;
+  file.files = e.dataTransfer.files;
+  file.dispatchEvent(new Event('change'));
+  $('#make').scrollIntoView({ block: 'nearest' });
+});
+$('#drop').addEventListener('drop', (e) => { if (file.disabled) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
