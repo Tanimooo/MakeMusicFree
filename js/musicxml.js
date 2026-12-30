@@ -77,7 +77,7 @@ export function toMusicXml(sheet, view = 'full') {
   const body = measures.map((m, i) => `<measure number="${i + 1}">${i ? '' : `<attributes><divisions>${BEAT}</divisions><key><fifths>${fifths}</fifths></key><time><beats>${perBar}</beats><beat-type>4</beat-type></time>${staves.length > 1 ? `<staves>${staves.length}</staves>` : ''}${clefs}</attributes><direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${sheet.tempo}</per-minute></metronome></direction-type><sound tempo="${sheet.tempo}"/></direction>`}${m.map((s) => s.join('')).join(`<backup><duration>${barTicks}</duration></backup>`)}</measure>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
-<score-partwise version="4.0"><work><work-title>${esc(sheet.title)}</work-title></work><identification><encoding><software>Make Music Free</software></encoding></identification>
+<score-partwise version="4.0"><work><work-title>${esc(sheet.title)}</work-title></work><identification><encoding><software>TrainTanmay Music</software></encoding></identification>
 <part-list><score-part id="P1"><part-name>${name}</part-name>${parts}</score-part></part-list>
 <part id="P1">
 ${body}

@@ -64,7 +64,7 @@ export async function toPdf(pages, title) {
   add('%PDF-1.4\n');
   obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
   obj(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${4 + i * 3} 0 R`).join(' ')}] >>`);
-  obj(3, `<< /Title <${hex}> /Producer (Make Music Free) >>`);
+  obj(3, `<< /Title <${hex}> /Producer (TrainTanmay Music) >>`);
   for (const [i, page] of pages.entries()) {
     const n = 4 + i * 3, jpg = await bytes(await blob(page, 'image/jpeg', 0.92)), draw = 'q 595 0 0 842 0 0 cm /P Do Q';
     obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /P ${n + 1} 0 R >> >> /Contents ${n + 2} 0 R >>`);
