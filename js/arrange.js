@@ -166,7 +166,7 @@ export function arrange({ tune = [], backing = [], level = [] }, { exact, beatSe
     // one octave for the whole tune, so it keeps its shape: high enough to have room for a chord under it
     const fits = (up) => line.reduce((sum, n) => { const p = n.pitch + up; return sum + n.worth * (p < strings[2] ? 0 : p < strings[3] ? 0.5 : p <= strings[5] + 5 ? 1 : p <= strings[5] + 9 ? 0.6 : 0); }, 0);
     const up = [0, 12, -12, 24].reduce((a, b) => (fits(b) > fits(a) + 1e-9 ? b : a));
-    for (const n of line) { n.pitch += up; while (n.pitch < strings[1]) n.pitch += 12; while (n.pitch > strings[5] + HIGHEST - 2) n.pitch -= 12; }
+    for (const n of line) { n.pitch += up; while (n.pitch < strings[1]) n.pitch += 12; while (n.pitch > strings[5] + 9) n.pitch -= 12; }
   }
 
   const columns = [], tuneAt = new Map(line.map((n) => [n.t, n]));
