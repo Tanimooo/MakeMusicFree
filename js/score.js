@@ -6,6 +6,7 @@
 //     chords: [{ t, name }], voices: [[{ t, d, n: [note] }]] }
 // t and d are start and length in ticks, 12 to a beat, and t = 0 is the first bar line.
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
+// Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
 
@@ -241,10 +242,12 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
     chords: instrument === 'drums' ? [] : chords,
     voices: voices.map((v) => lengths(v, grid, instrument !== 'drums', stop).map((e) => ({
       t: e.tick - zero, d: e.end - e.tick,
-      n: e.tab ? e.tab.map((p) => ({ s: p.string, f: p.fret })) : e.notes.map((n) => ({ p: n.pitch })).sort((a, b) => a.p - b.p),
+      n: e.tab ? e.tab.map((p) => ({ s: p.string, f: p.fret, c: sure(e.notes.find((n) => n.pitch === strings[p.string] + p.fret)) })) : e.notes.map((n) => ({ p: n.pitch, c: sure(n) })).sort((a, b) => a.p - b.p),
     }))),
   };
 }
+
+const sure = (n) => Math.round(Math.min(1, n.amp) * 100) / 100;
 
 export const stepAt = (sheet, t) => (sheet.triplets.includes(Math.floor(t / BEAT)) ? 4 : 3);
 
