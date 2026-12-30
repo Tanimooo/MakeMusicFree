@@ -6,6 +6,7 @@ import { Mixer } from './mixer.js';
 import { dropHidden, hiddenNotes, simplified } from './simplify.js';
 import { chartPages, followChart, hasWords, showChart } from './chordsheet.js';
 import { openPicker, savedShape, sounding, strum, useChord } from './chordpicker.js';
+import { SongError, readSong, sameLength, writeSong } from './songfile.js';
 import { drawPages, printPages, save, toPdf, toPhotos } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,6 +15,7 @@ let song = null, worker = null, api = null;
 let result = null; // what was heard; null when an earlier sheet was reopened
 let sheet = null, undo = [], redo = [], selected = null, edited = false;
 const mixer = new Mixer(() => sheet);
+let unsaved = false; // whether the sheet has something that is in no saved song file
 let playing = false, follow = false, typed = null, holding = false, stale = false;
 
 // Multi-core processing needs a service worker on GitHub Pages; the page reloads once to pick it up.
@@ -35,24 +37,36 @@ function showError(text) { $('error').textContent = text ?? ''; $('error').hidde
 // js/home.js draws the waveform and plays the recording
 const announce = (detail) => document.dispatchEvent(new CustomEvent('song', { detail }));
 
+/** Reads an audio file. Throws an Error that says what is wrong with it. */
+async function readAudio(file) {
+  if (!file.size) throw new Error('That file is empty, so the download probably failed. Try getting it again.');
+  let audio;
+  try { audio = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('That file could not be read as audio. Try an MP3 or WAV.'); }
+  if (audio.duration < 3) throw new Error('That file is shorter than 3 seconds. Pick a longer one.');
+  const left = audio.getChannelData(0), right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
+  return { name: file.name.replace(/\.[^.]+$/, ''), mix: [left, right], seconds: +audio.duration.toFixed(2) };
+}
+const isText = (file) => /\.(md|markdown|txt)$/i.test(file.name) || file.type.startsWith('text/');
+
 async function choose(file) {
   if (!file) return;
+  if (isText(file)) return openFile(file);
   showError();
   $('go').disabled = true;
   $('file-name').textContent = file.name;
   $('file-info').textContent = 'Reading the file';
   const failed = (text) => { song = null; announce(null); $('file-info').textContent = 'MP3, WAV, M4A, FLAC or OGG'; showError(text); };
-  if (!file.size) return failed('That file is empty, so the download probably failed. Try getting it again.');
   try {
-    const audio = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await file.arrayBuffer());
-    if (audio.duration < 3) return failed('That file is shorter than 3 seconds. Pick a longer one.');
-    const left = audio.getChannelData(0), right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
-    song = { name: file.name.replace(/\.[^.]+$/, ''), mix: [left, right] };
-    announce({ file, samples: left });
-    const s = Math.round(audio.duration);
+    song = await readAudio(file);
+    announce({ file, samples: song.mix[0] });
+    const s = Math.round(song.seconds);
     $('file-info').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} long. Tap to swap it.`;
     $('go').disabled = false;
-  } catch { failed('That file could not be read as audio. Try an MP3 or WAV.'); }
+    if (isTheirs(song)) { // the song of the saved sheet that is open: no need to write it out again
+      addRecording(song);
+      $('file-info').textContent += ' Your saved sheet plays along with it now.';
+    }
+  } catch (e) { failed(e.message); }
 }
 $('file').addEventListener('change', () => choose($('file').files[0]));
 for (const type of ['dragover', 'dragleave', 'drop']) $('drop').addEventListener(type, (e) => {
@@ -74,7 +88,7 @@ $('sample').addEventListener('click', async () => {
     document.querySelector('[name=instrument][value=guitar]').checked = true;
     document.querySelector('[name=full][value=""]').checked = true;
     api?.stop();
-    result = { ...heard, name: 'Sample indie riff', mix: song.mix, stem: null };
+    result = { ...heard, name: 'Sample indie riff', mix: song.mix, stem: null, seconds: song.seconds };
     $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
     open(fromRecording());
   } catch (e) { console.error(e); showError("The sample didn't load. Check your connection and try again."); }
@@ -87,7 +101,7 @@ $('cancel').addEventListener('click', finish);
 
 $('form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const data = new FormData($('form')), { name, mix } = song;
+  const data = new FormData($('form')), { name, mix, seconds } = song;
   showError();
   api?.stop();
   $('result').hidden = true;
@@ -110,7 +124,7 @@ $('form').addEventListener('submit', (e) => {
       $('bar').removeAttribute('value');
       setTimeout(() => { // let step 4 show first
         if (!writing) return;
-        result = { ...m.result, name, mix, stem: m.stem };
+        result = { ...m.result, name, mix, seconds, stem: m.stem };
         $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
         const made = fromRecording();
         if (made) open(made); else { finish(); nothingFound(); }
@@ -120,7 +134,11 @@ $('form').addEventListener('submit', (e) => {
   worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full') });
 });
 
-const fromRecording = () => makeSheet(result, { title: sheet && result.name === result.shown ? sheet.title : result.name, tuning: $('tuning').value, detail: $('detail').value, capo: $('capo').value });
+function fromRecording() {
+  const made = makeSheet(result, { title: sheet && result.name === result.shown ? sheet.title : result.name, tuning: $('tuning').value, detail: $('detail').value, capo: $('capo').value });
+  if (made) made.recording = { name: result.name, seconds: result.seconds };
+  return made;
+}
 
 function nothingFound() {
   const what = { guitar: 'guitar', piano: 'piano', drums: 'drum part' }[result.instrument];
@@ -130,7 +148,7 @@ function nothingFound() {
 // ------------------------------------------------------------------ showing the sheet
 
 function open(next) {
-  sheet = next; undo = []; redo = []; selected = null; edited = false;
+  sheet = next; undo = []; redo = []; selected = null; edited = false; unsaved = true;
   if (result) result.shown = result.name;
   mixer.load(result?.mix ? { mix: result.mix, stem: result.stem ?? null } : null);
   showMixer();
@@ -322,7 +340,7 @@ function change(fn, line, again = false, prepare = () => {}) {
   const ready = JSON.stringify(sheet), t = fn(sheet);
   if (JSON.stringify(sheet) === ready) { sheet = JSON.parse(before); return refreshPanel(); }
   if (!again) undo.push(before);
-  redo = []; edited = true; typed = null; showError();
+  redo = []; edited = unsaved = true; typed = null; showError();
   if (undo.length > 200) undo.shift();
   if (selected) {
     if (typeof t === 'number') selected.t = t;
@@ -336,6 +354,7 @@ function change(fn, line, again = false, prepare = () => {}) {
 function step(from, to) {
   if (!from.length) return;
   const { simplify } = sheet;
+  unsaved = true;
   to.push(JSON.stringify(sheet));
   sheet = { ...JSON.parse(from.pop()), simplify }; // undo is for edits, not for the Simplifier
   typed = null; showError();
@@ -407,7 +426,7 @@ $('play').addEventListener('click', () => {
   api.playPause();
 });
 $('speed').addEventListener('change', () => { api.playbackSpeed = +$('speed').value; });
-document.addEventListener('click', (e) => { if (!e.target.closest('#export')) $('export').open = false; });
+document.addEventListener('click', (e) => { for (const id of ['save', 'export']) if (!e.target.closest(`#${id}`)) $(id).open = false; });
 
 for (const track of document.querySelectorAll('[data-track]')) track.addEventListener('click', (e) => {
   const what = e.target.dataset.do, state = mixer.tracks[track.dataset.track];
@@ -424,7 +443,9 @@ function showMixer() {
     track.classList.toggle('heard', heard.includes(k));
     for (const b of track.children) { b.disabled = !can[k]; b.setAttribute('aria-pressed', can[k] && mixer.tracks[k][b.dataset.do]); }
   }
-  $('mixer-info').textContent = !can.original ? 'Saved sheets don\'t keep the song. Run it again to hear the original next to the tab.'
+  $('add-song').hidden = can.original;
+  $('mixer-info').textContent = !can.original ? `Saved songs keep the notes, not the sound. To hear the original next to the tab, add ${sheet.recording ? `"${sheet.recording.name}"` : 'the MP3'} back. It won't get written out again, so there's no wait.`
+    : !can.stem && !result ? "The separated stem isn't saved. To get it back, write the song out again."
     : !can.stem ? 'This recording wasn\'t split, so there\'s no separate stem.'
       : result.arranged ? `There's barely any ${sheet.instrument === 'drums' ? 'drumming' : sheet.instrument} in this song, so the stem is close to silent. The notes come from the other instruments.` : '';
 }
@@ -450,6 +471,7 @@ function pickUp() {
 }
 $('simplify').addEventListener('input', () => {
   sheet.simplify = +$('simplify').value;
+  unsaved = true;
   showSimplifier();
   clearTimeout(sliding);
   sliding = setTimeout(() => { if (selected) selected.line = pickLine(shown(), selected, selected.line); keepPlaying(); draw(); }, 150);
@@ -481,6 +503,100 @@ $('export').addEventListener('click', async (e) => {
     console.error(err);
     $('note').textContent = 'That export did not work. Please try again.';
   }
+});
+
+// ------------------------------------------------------------------ saving a song and opening it again
+
+$('save').addEventListener('click', async (e) => {
+  const how = e.target.dataset.save;
+  if (!how) return;
+  $('save').open = false;
+  const text = writeSong(sheet);
+  if (how === 'file') {
+    save(new Blob([text], { type: 'text/markdown' }), `${sheet.title || 'Untitled'} (${sheet.instrument}).md`);
+    $('note').textContent = 'Downloaded. Hit "Open a saved song" up top, or drop the file on the cassette, to get it back.';
+  } else {
+    try { await navigator.clipboard.writeText(text); } catch {
+      $('note').textContent = "Your browser won't let us copy. Download it instead.";
+      return;
+    }
+    $('note').textContent = 'Copied. Paste it into a note or send it to a friend, and "Open a saved song" turns it back into this.';
+  }
+  unsaved = false;
+});
+
+/** Show a saved song. Throws a SongError when the text isn't one. */
+function openText(text) {
+  const { sheet: saved, whole } = readSong(text);
+  showError();
+  api?.stop();
+  result = null;
+  open(saved);
+  unsaved = false;
+  if (song && isTheirs(song)) addRecording(song);
+  if (!whole) $('note').textContent = 'The end of that text was missing, so some of the song might be too. Check the last bars.';
+}
+
+function savedWindow(text = '', problem = '') {
+  const box = $('saved-song');
+  $('saved-text').value = text;
+  sayProblem(problem);
+  $('saved-warning').hidden = !(sheet && unsaved);
+  $('saved-warning').textContent = `${sheet?.title || 'The song you have open'} isn't saved yet, and this will replace it. Save it first if you want to keep it.`;
+  if (!box.open) box.showModal();
+}
+function sayProblem(text) { $('saved-error').textContent = text; $('saved-error').hidden = !text; }
+
+function openFromWindow() {
+  try { openText($('saved-text').value); $('saved-song').close(); $('result').scrollIntoView(); } catch (e) {
+    if (!(e instanceof SongError)) console.error(e);
+    sayProblem(e instanceof SongError ? e.message : 'That song could not be opened.');
+  }
+}
+
+/** Open a song file. When something is in the way, the window shows the text and what is up with it. */
+async function openFile(file) {
+  if (file.size > 1e7) return savedWindow('', 'That file is too big to be a saved song.');
+  const text = await file.text();
+  savedWindow(text);
+  if ($('saved-warning').hidden) openFromWindow();
+}
+
+$('open-saved').addEventListener('click', () => savedWindow());
+$('saved-open').addEventListener('click', openFromWindow);
+$('saved-pick').addEventListener('click', () => $('saved-file').click());
+$('saved-file').addEventListener('change', () => { const [file] = $('saved-file').files; $('saved-file').value = ''; if (file) openFile(file); });
+$('saved-song').addEventListener('keydown', (e) => e.stopPropagation()); // keep the score's own keys out of it
+for (const type of ['dragover', 'dragleave', 'drop']) $('saved-song').addEventListener(type, (e) => {
+  if (!e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault(); e.stopPropagation();
+  $('saved-text').classList.toggle('over', type === 'dragover');
+  if (type === 'drop' && e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]);
+});
+
+/** Whether audio is what the open sheet was made from, while the sheet is without its sound. */
+const isTheirs = (audio) => !!sheet && !$('result').hidden && !mixer.available.original && sheet.recording?.name === audio.name && sameLength(sheet, audio.seconds) === true;
+
+/** Play a recording next to a reopened sheet. The sheet knows where its beats are, so nothing has to be detected. */
+function addRecording(audio) {
+  mixer.load({ mix: audio.mix, stem: null });
+  mixer.tracks.original.on = true;
+  mixer.apply();
+  showMixer();
+  $('note').textContent = sameLength(sheet, audio.seconds) === false
+    ? "That recording is a different length from the one this was made from, so they might not line up." : "Got it. Hit Play and the original runs along with the tab.";
+}
+const addSong = $('add-song').querySelector('input');
+$('add-song').querySelector('button').addEventListener('click', () => addSong.click());
+addSong.addEventListener('change', async () => {
+  const [file] = addSong.files;
+  addSong.value = '';
+  if (!file) return;
+  $('note').textContent = 'Reading the file';
+  try {
+    const audio = await readAudio(file);
+    if (!mixer.available.original) addRecording(audio); // unless another song was opened meanwhile
+  } catch (e) { $('note').textContent = e.message; }
 });
 
 // ------------------------------------------------------------------ picking up where you left off

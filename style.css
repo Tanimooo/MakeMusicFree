@@ -102,10 +102,11 @@ symbol { overflow: visible; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .tools select, .tools input { padding: 5px 8px; }
 #tempo { width: 74px; }
-#export { position: relative; margin-left: auto; }
-#export summary { list-style: none; } #export summary::-webkit-details-marker { display: none; }
-#export div { position: absolute; right: 0; top: calc(100% + 6px); display: grid; gap: 4px; width: 170px; padding: 8px; background: var(--white); border: var(--rule); border-radius: 12px; box-shadow: var(--shadow); }
-#export div button { border-color: transparent; box-shadow: none; text-align: left; }
+.drop-menu { position: relative; }
+#save { margin-left: auto; }
+.drop-menu summary { list-style: none; } .drop-menu summary::-webkit-details-marker { display: none; }
+.drop-menu div { position: absolute; right: 0; top: calc(100% + 6px); display: grid; gap: 4px; width: 170px; padding: 8px; background: var(--white); border: var(--rule); border-radius: 12px; box-shadow: var(--shadow); }
+.drop-menu div button { border-color: transparent; box-shadow: none; text-align: left; }
 #note:empty { display: none; }
 #paper { position: relative; overflow-x: auto; background: var(--paper); min-height: 300px; }
 .at-cursor-bar { background: rgb(190 242 100 / 0.3); }
