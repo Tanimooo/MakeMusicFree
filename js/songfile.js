@@ -177,10 +177,10 @@ export function readSong(text) {
   });
   const lyrics = parts.lyrics?.map((entry) => {
     const words = [];
-    const rest = entry.line.replace(/(\d{1,4}):(\d{1,3})\+(\d{1,5}) (\S+)(?: |$)/gy, (_, bar, tick, d, word) => { words.push({ t: place(bar, tick), d: +d, text: word.slice(0, 80) }); return ''; });
+    const rest = entry.line.replace(/(\d{1,4}):(\d{1,3})\+(\d{1,5}) (\S+)(?: |$)/gy, (_, bar, tick, d, word) => { words.push({ t: place(bar, tick), d: Math.max(1, +d), text: word.slice(0, 80) }); return ''; });
     if (rest) throw wrong(entry, 'should be places and words, like 1:0+6 hello');
-    return { words };
-  });
+    return { words: words.sort((x, y) => x.t - y.t) };
+  }).sort((x, y) => x.words[0].t - y.words[0].t);
   let sync = null;
   if (parts.timing) {
     sync = new Array(bars * perBar).fill(null);

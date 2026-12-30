@@ -77,8 +77,8 @@ export function filteredSpectrogram(x, { nfft, hop, window, bank, pad, bins, sca
 export const hann = (n, periodic = true) =>
   Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (periodic ? n : n - 1)));
 
-/** Triangular mel filters. scale: 'slaney' or 'htk'. */
-export function melBank({ sr, nfft, bands, fmin, fmax, scale }) {
+/** Triangular mel filters. scale: 'slaney' or 'htk'. even: every filter has the same area instead of the same height. */
+export function melBank({ sr, nfft, bands, fmin, fmax, scale, even = false }) {
   const lin = 200 / 3, step = Math.log(6.4) / 27;
   const toMel = scale === 'htk'
     ? (f) => 2595 * Math.log10(1 + f / 700)
@@ -96,7 +96,7 @@ export function melBank({ sr, nfft, bands, fmin, fmax, scale }) {
     for (let k = 0; k <= nfft / 2; k++) {
       const f = (k * sr) / nfft;
       const v = Math.min((f - l) / (c - l), (r - f) / (r - c));
-      if (v > 0) { if (start < 0) start = k; w.push(v); } else if (start >= 0) break;
+      if (v > 0) { if (start < 0) start = k; w.push(even ? (v * 2) / (r - l) : v); } else if (start >= 0) break;
     }
     bank.push({ start: Math.max(start, 0), weights: w });
   }
