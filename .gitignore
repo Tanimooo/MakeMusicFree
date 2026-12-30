@@ -1,0 +1,7 @@
+*.mp3
+*.wav
+*.f32.tmp
+*.flac
+*.m4a
+*.ogg
+node_modules/

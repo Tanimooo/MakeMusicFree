@@ -1,0 +1,34 @@
+# Make Music Free
+
+Turns a song into guitar tab, piano sheet music or a drum chart, in your browser. Free, no account, and the song never leaves your computer.
+
+## Run it on your own computer
+Any static web server works, for example `python -m http.server` in this folder, then open http://localhost:8000.
+
+## How it is laid out
+- `index.html`, `style.css`, `js/home.js`: the page and its opening screen
+- `js/app.js`: file choosing, progress, showing the score, undo, playback
+- `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
+- `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
+- `js/editor.js`: changes to a sheet, and the editing panel
+- `js/musicxml.js`, `js/export.js`: exports
+- `models/`: the detection models; `tools/export_models.py` rebuilds piano and drums
+- `vendor/`: ONNX Runtime Web, alphaTab and fonts, unchanged
+
+## The sheet format
+`{ instrument, title, tempo, perBar, bars, key, capo, tuning, triplets, chords: [{t, name}], voices: [[{t, d, n}]] }`
+
+`t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. Piano has two voices, right hand then left.
+
+## Licences
+This app must stay free of charge: the drum model is non-commercial.
+
+| Part | Licence |
+| --- | --- |
+| [Basic Pitch](https://github.com/spotify/basic-pitch) (`models/pitch.onnx`) | Apache 2.0 |
+| [Transkun](https://github.com/yujia-yan/transkun) (`models/piano*`), converted to ONNX | MIT |
+| [Beat This!](https://github.com/CPJKU/beat_this) (`models/beats.onnx`, from [beat_this_cpp](https://github.com/mosynthkey/beat_this_cpp)) | MIT |
+| [ADTOF](https://github.com/MZehren/ADTOF) (`models/drums.onnx`, converted from [ADTOF-pytorch](https://github.com/xavriley/ADTOF-pytorch)) | CC BY-NC-SA 4.0 |
+| [Demucs](https://github.com/adefossez/demucs) htdemucs_6s, downloaded from [Hugging Face](https://huggingface.co/StemSplitio/htdemucs-6s-onnx) when needed | code MIT, weights probably non-commercial |
+| [alphaTab](https://alphatab.net) | MPL 2.0 |
+| [ONNX Runtime](https://onnxruntime.ai) | MIT |
