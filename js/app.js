@@ -3,6 +3,8 @@ import { boxes, chordAt, hit, keyAction, pickLine, placeOf, showPanel, tickOf } 
 import { toMusicXml } from './musicxml.js';
 import { showStep } from './steps.js';
 import { Mixer } from './mixer.js';
+import { LyricsView } from './lyrics-view.js';
+import { moveLyrics } from './lyrics.js';
 import { dropHidden, hiddenNotes, simplified } from './simplify.js';
 import { chartPages, followChart, hasWords, showChart } from './chordsheet.js';
 import { openPicker, savedShape, sounding, strum, useChord } from './chordpicker.js';
@@ -14,6 +16,10 @@ let song = null, worker = null, api = null;
 let result = null; // what was heard; null when an earlier sheet was reopened
 let sheet = null, undo = [], redo = [], selected = null, edited = false;
 const mixer = new Mixer(() => sheet);
+const words = new LyricsView({
+  getSheet: () => sheet, getSong: () => (result?.mix ? result : null), change: changeLyrics,
+  seek: (t) => { if (api) api.tickPosition = Math.min(t, sheet.bars * sheet.perBar * BEAT - 1) * 80; },
+});
 let playing = false, follow = false, typed = null, holding = false, stale = false;
 
 // Multi-core processing needs a service worker on GitHub Pages; the page reloads once to pick it up.
@@ -91,6 +97,7 @@ $('form').addEventListener('submit', (e) => {
   e.preventDefault();
   const data = new FormData($('form')), { name, mix } = song;
   showError();
+  words.stop(); // two sets of models at once is too much memory
   api?.stop();
   $('result').hidden = true;
   $('form').hidden = true;
@@ -113,7 +120,7 @@ $('form').addEventListener('submit', (e) => {
       $('bar').removeAttribute('value');
       setTimeout(() => { // let step 4 show first
         if (!writing) return;
-        result = { ...m.result, name, mix, stem: m.stem };
+        result = { ...m.result, name, mix, stem: m.stem, voice: m.voice };
         $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
         const made = fromRecording();
         if (made) open(made); else { finish(); nothingFound(); }
@@ -134,6 +141,7 @@ function nothingFound() {
 
 function open(next) {
   sheet = next; undo = []; redo = []; selected = null; edited = false;
+  words.stop();
   if (result) result.shown = result.name;
   mixer.load(result?.mix ? { mix: result.mix, stem: result.stem ?? null } : null);
   showMixer();
@@ -164,7 +172,7 @@ function draw() {
     // keeping the old drawing in place until the new one is ready stops the page from jumping
     api.renderScore(alphaTab.importer.ScoreLoader.loadAlphaTex(writeSheet(sheet, written()), api.settings), [0], { reuseViewport: true });
   } catch (err) { drawingFailed(err); }
-  drawChart(); refreshPanel(); showSimplifier();
+  drawChart(); refreshPanel(); showSimplifier(); words.show();
   try { localStorage.setItem('sheet', JSON.stringify(sheet)); } catch { /* storage off or full */ }
 }
 
@@ -228,6 +236,7 @@ function createApi() {
   api.error.on(drawingFailed);
   api.postRenderFinished.on(() => { mark(); if (writing) { finish(); $('result').scrollIntoView(); } });
   mixer.attach(api);
+  words.attach(api);
   api.playerPositionChanged.on((e) => { if (onChords() && playing) followChart($('chart'), sheet, e.currentTick, true); });
   api.midiLoaded.on(() => pickUp());
   window.api = api;
@@ -263,6 +272,7 @@ function setEditing(on) {
   $('edit').textContent = on ? 'Done' : 'Edit';
   $('editor').hidden = !on;
   document.body.classList.toggle('editing', on);
+  words.show();
   if (!api) return;
   api.settings.player.enableUserInteraction = !on; // clicks select notes while editing, and move the playhead otherwise
   api.updateSettings();
@@ -336,6 +346,15 @@ function change(fn, line, again = false, prepare = () => {}) {
   draw(); hear();
 }
 
+/** Lyrics survive writing the sheet out again, so they don't count as edits to it. They must not stop the music either. */
+function changeLyrics(fn) {
+  const was = edited, before = undo.length;
+  if (playing || api.tickPosition) keepPlaying();
+  change(fn);
+  edited = was;
+  if (undo.length === before) resume = null;
+}
+
 function step(from, to) {
   if (!from.length) return;
   const { simplify } = sheet;
@@ -397,7 +416,7 @@ for (const id of ['detail', 'tuning', 'capo']) $(id).addEventListener('change', 
   if (!next) { $('note').textContent = 'No notes are left with that setting. Try another.'; return; }
   const had = edited;
   selected = null;
-  change((s) => { Object.assign(s, next); });
+  change((s) => { Object.assign(s, next, s.lyrics && { lyrics: moveLyrics(s, next) }); });
   if (had) $('note').textContent = 'This was written out again from the recording, without your edits. Undo brings them back.';
   edited = false;
 });
