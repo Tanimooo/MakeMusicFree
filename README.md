@@ -13,6 +13,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
 - `test/`: run with `npm test`
 - `js/musicxml.js`, `js/export.js`: exports
+- `test/`: run with `npm test`; checks that MusicXML, MIDI and Guitar Pro hold the same notes as the sheet
 - `models/`: the detection models; `tools/export_models.py` rebuilds piano and drums
 - `vendor/`: ONNX Runtime Web, alphaTab and fonts, unchanged
 

@@ -1,6 +1,6 @@
 // Writes a sheet as MusicXML, which MuseScore, Sibelius, Finale and Dorico can open.
 import { chordFrets, parseChord } from './chords.js';
-import { BEAT, TUNINGS, pieces } from './score.js';
+import { BEAT, TUNINGS, pieces, shownVoices } from './score.js';
 
 const VALUE = { 48: ['whole'], 36: ['half', 1], 24: ['half'], 12: ['quarter'], 9: ['eighth', 1], 6: ['eighth'], 3: ['16th'], 8: ['quarter', 0, 1], 4: ['eighth', 0, 1] };
 const FIFTHS = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, Db: -5, Ab: -4, Eb: -3, Bb: -2, F: -1 };
@@ -14,12 +14,14 @@ function pitchXml(p, fifths) {
   return `<pitch><step>${name[0]}</step>${alter ? `<alter>${alter}</alter>` : ''}<octave>${Math.floor(p / 12) - 1}</octave></pitch>`;
 }
 
-export function toMusicXml(sheet) {
+/** view: 'full' or 'chords', the same as on screen */
+export function toMusicXml(sheet, view = 'full') {
   const { instrument, bars, perBar } = sheet, barTicks = perBar * BEAT;
   const fifths = FIFTHS[sheet.key?.signature] ?? 0;
   const tune = TUNINGS[sheet.tuning], strings = tune.strings.map((p) => p + sheet.capo);
+  const voices = shownVoices(sheet, view);
   // guitar gets notation and tab, piano gets two hands, drums one staff
-  const staves = instrument === 'guitar' ? [sheet.voices[0], sheet.voices[0]] : sheet.voices;
+  const staves = instrument === 'guitar' ? [voices[0], voices[0]] : voices;
   const measures = Array.from({ length: bars }, () => staves.map(() => []));
 
   staves.forEach((events, staff) => {
@@ -39,13 +41,15 @@ export function toMusicXml(sheet) {
           const frame = f ? `<frame><frame-strings>6</frame-strings><frame-frets>4</frame-frets>${base > 1 ? `<first-fret>${base}</first-fret>` : ''}${f.map((v, s) => (v === null ? '' : `<frame-note><string>${6 - s}</string><fret>${v}</fret></frame-note>`)).join('')}</frame>` : '';
           out.push(`<harmony><root><root-step>${c.name[0]}</root-step>${alter ? `<root-alter>${alter}</root-alter>` : ''}</root><kind text="${esc(q.type)}">${KIND[q.type]}</kind>${frame}</harmony>`);
         }
+        const beatAt = p.t % BEAT; // a triplet always fills one beat
+        const bracket = triplet ? `${beatAt === 0 ? '<tuplet type="start"/>' : ''}${beatAt + p.take === BEAT ? '<tuplet type="stop"/>' : ''}` : '';
         const tail = (extra) => `<voice>${staff + 1}</voice><type>${type}</type>${dot ? '<dot/>' : ''}${triplet ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : ''}${extra}${staves.length > 1 ? `<staff>${staff + 1}</staff>` : ''}`;
-        if (!ev) { out.push(`<note><rest/><duration>${p.take}</duration>${tail('')}</note>`); return; }
+        if (!ev) { out.push(`<note><rest/><duration>${p.take}</duration>${tail('')}${bracket ? `<notations>${bracket}</notations>` : ''}</note>`); return; }
         const stop = i > 0 && instrument !== 'drums', start = i < list.length - 1 && instrument !== 'drums';
         ev.n.forEach((n, k) => {
           const kit = KIT[n.p], midi = n.p ?? strings[n.s] + n.f;
           const what = instrument === 'drums' ? `<unpitched><display-step>${kit[1]}</display-step><display-octave>${kit[2]}</display-octave></unpitched>` : pitchXml(midi, fifths);
-          const marks = [stop && '<tied type="stop"/>', start && '<tied type="start"/>', tab && `<technical><string>${6 - n.s}</string><fret>${n.f}</fret></technical>`].filter(Boolean).join('');
+          const marks = [stop && '<tied type="stop"/>', start && '<tied type="start"/>', !k && bracket, tab && `<technical><string>${6 - n.s}</string><fret>${n.f}</fret></technical>`].filter(Boolean).join('');
           out.push(`<note>${k ? '<chord/>' : ''}${what}<duration>${p.take}</duration>${stop ? '<tie type="stop"/>' : ''}${start ? '<tie type="start"/>' : ''}${instrument === 'drums' ? `<instrument id="P1-I${n.p}"/>` : ''}${tail(kit?.[3] ? `<notehead>${kit[3]}</notehead>` : '')}${marks ? `<notations>${marks}</notations>` : ''}</note>`);
         });
       });

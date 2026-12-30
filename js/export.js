@@ -1,42 +1,52 @@
 // PDF and photo export: draws the score onto A4 pages, then packs the pages into one file.
-const PAGE_W = 1588, PAGE_H = 2246, MARGIN = 90; // A4 at 192 dots per inch
+const PAGE_W = 2480, PAGE_H = 3508, MARGIN = 140; // A4 at 300 dots per inch
+const LAYOUT_W = 1000; // how wide the music is laid out, in alphaTab's own pixels: sets how big the notes print
 
-/** Draws a score (alphaTab's Score object) and returns one canvas per page. */
-export async function drawPages(score, fontDirectory) {
-  const { Settings, rendering, LayoutMode } = window.alphaTab;
-  const settings = new Settings();
+/** The settings the score is shown with, changed to draw black on white pictures. */
+function paperSettings(shown, scale) {
+  const { LayoutMode, model: { JsonConverter, Color } } = window.alphaTab;
+  // a copy, so the score on screen stays as it is; it also carries over the name of the music font
+  const settings = JsonConverter.jsObjectToSettings(JsonConverter.settingsToJsObject(shown));
   settings.core.engine = 'html5';
   settings.core.enableLazyLoading = false;
-  settings.core.fontDirectory = fontDirectory;
   settings.display.layoutMode = LayoutMode.Page;
-  settings.display.scale = 1.5 / (window.devicePixelRatio || 1);
+  settings.display.scale = scale;
   settings.display.padding = [0, 0];
-  const ratio = window.devicePixelRatio || 1;
+  const colors = { mainGlyphColor: [0, 0, 0], scoreInfoColor: [0, 0, 0], barSeparatorColor: [0, 0, 0], secondaryGlyphColor: [90, 90, 90], barNumberColor: [90, 90, 90], staffLineColor: [120, 120, 120] };
+  for (const [name, rgb] of Object.entries(colors)) settings.display.resources[name] = new Color(...rgb, 255);
+  return settings;
+}
+
+/** Draws a score (alphaTab's Score object) and returns one canvas per page. */
+export async function drawPages(score, shown) {
+  // alphaTab's pictures come out devicePixelRatio times larger than asked for
+  const ratio = window.devicePixelRatio || 1, width = PAGE_W - 2 * MARGIN;
+  const settings = paperSettings(shown, width / LAYOUT_W / ratio);
+  await document.fonts.load(`34px ${settings.display.resources.smuflFontFamilyName}`);
   const parts = await new Promise((resolve, reject) => {
-    const r = new rendering.ScoreRenderer(settings), list = [];
-    r.width = (PAGE_W - 2 * MARGIN) / ratio;
-    r.partialLayoutFinished.on((p) => r.renderResult(p.id));
-    r.partialRenderFinished.on((p) => { if (p.renderResult) list.push(p); });
+    const r = new window.alphaTab.rendering.ScoreRenderer(settings), list = [];
+    r.width = width / ratio;
+    r.partialRenderFinished.on((p) => { if (p.renderResult && p.height > 0) list.push(p); });
     r.error.on(reject);
     r.postRenderFinished.on(() => resolve(list));
     r.renderScore(score, [0]);
   });
+  if (!parts.length) throw new Error('Nothing was drawn');
   parts.sort((a, b) => a.y - b.y || a.x - b.x);
   const pages = [];
-  let ctx = null, top = 0, pageStart = 0;
+  let ctx = null, pageStart = 0;
   for (const p of parts) {
     const y = p.y * ratio, h = p.height * ratio;
     if (!ctx || (y + h - pageStart > PAGE_H - 2 * MARGIN && y > pageStart)) {
       const c = document.createElement('canvas');
       c.width = PAGE_W; c.height = PAGE_H;
-      ctx = c.getContext('2d');
+      ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, PAGE_W, PAGE_H);
       pages.push(c);
       pageStart = y;
     }
-    top = MARGIN + y - pageStart;
-    ctx.drawImage(p.renderResult, MARGIN + p.x * ratio, top, p.width * ratio, h);
+    ctx.drawImage(p.renderResult, MARGIN + p.x * ratio, MARGIN + y - pageStart, p.width * ratio, h);
   }
   return pages;
 }
@@ -66,11 +76,11 @@ export async function toPdf(pages, title) {
   return new Blob(chunks, { type: 'application/pdf' });
 }
 
-/** One long picture when it fits, otherwise a zip with a picture per page. */
+/** One picture when the song fits on a page, otherwise a zip with a picture per page. */
 export async function toPhotos(pages, name) {
   if (pages.length === 1) return { file: await blob(trim(pages[0]), 'image/png'), ext: 'png' };
   const files = [];
-  for (const [i, p] of pages.entries()) files.push([`${name} - page ${i + 1}.png`, await bytes(await blob(p, 'image/png'))]);
+  for (const [i, p] of pages.entries()) files.push([fileName(`${name} - page ${i + 1}.png`), await bytes(await blob(p, 'image/png'))]);
   return { file: zip(files), ext: 'zip' };
 }
 
@@ -114,10 +124,13 @@ function zip(files) {
   return new Blob([...out, ...index, end.buffer], { type: 'application/zip' });
 }
 
+/** Without the characters Windows does not allow in a file name. */
+const fileName = (name) => name.replace(/[\\/:*?"<>|]/g, '_');
+
 export function save(file, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
-  a.download = name.replace(/[\\/:*?"<>|]/g, '_');
+  a.download = fileName(name);
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

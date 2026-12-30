@@ -10,15 +10,16 @@ const MODELS = {
   piano: { url: here + 'models/piano.onnx', mb: 30 },
   'piano-heads': { url: here + 'models/piano-heads.onnx', mb: 2 },
   drums: { url: here + 'models/drums.onnx', mb: 1 },
-  splitter: { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx', mb: 136, gpu: true },
+  splitter: { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx', mb: 136, gpu: true },
 };
-for (const env of [cpu.env]) {
-  env.wasm.wasmPaths = here + 'vendor/ort/';
-  env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
-  env.logLevel = 'error';
-}
+cpu.env.wasm.wasmPaths = here + 'vendor/ort/';
+cpu.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
+cpu.env.logLevel = 'error';
 
-const report = (stage, value) => postMessage({ type: 'progress', stage, value });
+// The page shows four steps: 1 splitting, 2 notes, 3 beat and key, 4 writing (which the page does itself).
+let step = 1;
+const say = (stage, value) => postMessage({ type: 'progress', step, stage, value });
+const report = (now, stage, value) => { step = now; say(stage, value); };
 
 /** Downloads once, then reads from the browser's cache. */
 async function fetchModel({ url, mb }) {
@@ -34,7 +35,7 @@ async function fetchModel({ url, mb }) {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value); got += value.length;
-    if (mb > 5) report(`Downloading a model (${mb} MB, first time only)`, Math.min(1, got / size));
+    if (mb > 5) say(`Downloading a model (${mb} MB, first time only)`, Math.min(1, got / size));
   }
   const data = new Uint8Array(await new Blob(parts).arrayBuffer());
   try { await cache?.put(url, new Response(data)); } catch { /* storage full: just download again next time */ }
@@ -45,7 +46,7 @@ const sessions = {};
 let engine = 'processor';
 async function session(name) {
   const m = MODELS[name], data = await fetchModel(m);
-  report('Starting up', null);
+  say('Starting up', null);
   if (m.gpu && (await navigator.gpu?.requestAdapter().catch(() => null))) {
     try {
       const gpu = await import('../vendor/ort/ort.webgpu.min.mjs');
@@ -76,19 +77,21 @@ async function free(name) {
 onmessage = async ({ data: { mix, instrument, full } }) => {
   try {
     let stem = null, harmony = null;
+    step = full ? 1 : 2;
     if (full) {
       const groups = [[instrument]];
       if (instrument !== 'drums') groups.push(['bass', 'other', 'guitar', 'piano']);
       const t = performance.now();
       [stem, harmony = null] = await separate(mix, groups, run, (p) => {
         const left = ((performance.now() - t) / 1000) * (1 / p - 1);
-        report(`Splitting the song into instruments, using your ${engine}${p < 1 ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
+        report(1, `Splitting the song into instruments, using your ${engine}${p < 1 ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
       });
       await free('splitter');
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
     const result = await transcribe({ mix, stem, harmony, instrument, windows }, run, report);
-    postMessage({ type: 'done', result });
+    // the stem goes along so the page can play it on its own
+    postMessage({ type: 'done', result, stem }, stem ? stem.map((c) => c.buffer) : []);
   } catch (e) {
     console.error(e);
     postMessage({ type: 'error', message: e?.message ?? String(e) });

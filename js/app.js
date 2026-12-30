@@ -310,10 +310,11 @@ $('export').addEventListener('click', async (e) => {
   const kind = e.target.dataset.export;
   if (!kind) return;
   $('export').open = false;
+  $('note').textContent = '';
   const name = sheet.title || 'Untitled';
   try {
     if (kind === 'print') api.print();
-    else if (kind === 'musicxml') save(new Blob([toMusicXml(sheet)], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`);
+    else if (kind === 'musicxml') save(new Blob([toMusicXml(sheet, $('view').value)], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`);
     else if (kind === 'gp') save(new Blob([new alphaTab.exporter.Gp7Exporter().export(api.score, api.settings)]), `${name}.gp`);
     else if (kind === 'midi') {
       const midi = new alphaTab.midi.MidiFile();
@@ -321,7 +322,7 @@ $('export').addEventListener('click', async (e) => {
       save(new Blob([midi.toBinary()], { type: 'audio/midi' }), `${name}.mid`);
     } else {
       $('note').textContent = 'Drawing the pages';
-      const pages = await drawPages(api.score, `${VENDOR}font/`);
+      const pages = await drawPages(api.score, api.settings);
       if (kind === 'pdf') save(await toPdf(pages, name), `${name}.pdf`);
       else { const { file, ext } = await toPhotos(pages, name); save(file, `${name}.${ext}`); }
       $('note').textContent = kind === 'photo' && pages.length > 1 ? `Saved ${pages.length} photos, one per page, in a zip file.` : '';
