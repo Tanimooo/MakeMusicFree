@@ -22,6 +22,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/mixer.js`, `mixer.css`: plays the recording and its separated stem in step with the score
 - `js/lyrics-view.js`, `lyrics.css`: the lyrics strip; `js/lyrics.js`: the words on a sheet; `js/lyrics-worker.js`, `js/listen.js`, `js/whisper.js`: hearing them, only when asked
 - `js/musicxml.js`, `js/export.js`: exports
+- `js/songfile.js`, `songfile.css`: the song file, a sheet as Markdown text to copy or download, and to open again without detecting anything. A new field on the sheet has to be added to both `writeSong()` and `readSong()`; the tests fail until it is
 - `test/`: run with `npm test`; checks that MusicXML, MIDI and Guitar Pro hold the same notes as the sheet
 - `models/`: the detection models; `tools/export_models.py` rebuilds piano and drums
 - `vendor/`: ONNX Runtime Web, alphaTab and fonts, unchanged
@@ -29,7 +30,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 ## The sheet format
 `{ instrument, title, tempo, perBar, bars, key, capo, tuning, triplets, chords: [{t, name}], shapes: {name: frets}, strum, loud, voices: [[{t, d, n}]] }`
 
-Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
+Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), `recording` ({name, seconds} of the audio it came from), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
 
 `lyrics` is `[{ words: [{ t, d, text }] }]`, one entry per sung line. Its ticks are not snapped to the grid and can be negative. It is missing until someone looks for lyrics, and `[]` when nothing was sung.
 
