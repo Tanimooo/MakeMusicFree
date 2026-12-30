@@ -76,7 +76,8 @@ $('sample').addEventListener('click', async () => {
   $('sample').disabled = false;
 });
 
-function finish() { worker?.terminate(); worker = null; $('busy').hidden = true; $('form').hidden = false; }
+let writing = false; // step 4: from the worker being done until the score is on the page
+function finish() { writing = false; worker?.terminate(); worker = null; $('busy').hidden = true; $('form').hidden = false; }
 $('cancel').addEventListener('click', finish);
 
 $('form').addEventListener('submit', (e) => {
@@ -98,11 +99,17 @@ $('form').addEventListener('submit', (e) => {
       if (m.step) showStep(m.step);
       if (m.value === null) $('bar').removeAttribute('value'); else $('bar').value = m.value;
     } else if (m.type === 'error') { finish(); showError(m.message); } else {
-      finish();
-      result = { ...m.result, name };
-      $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
-      const made = fromRecording();
-      if (made) open(made); else nothingFound();
+      writing = true;
+      showStep(4);
+      $('stage').textContent = 'Writing it out';
+      $('bar').removeAttribute('value');
+      setTimeout(() => { // let step 4 show first
+        if (!writing) return;
+        result = { ...m.result, name };
+        $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
+        const made = fromRecording();
+        if (made) open(made); else { finish(); nothingFound(); }
+      }, 60);
     }
   };
   worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full') });
@@ -112,7 +119,7 @@ const fromRecording = () => makeSheet(result, { title: sheet && result.name === 
 
 function nothingFound() {
   const what = { guitar: 'guitar', piano: 'piano', drums: 'drum part' }[result.instrument];
-  showError(`No ${what} was found in this recording. Try another instrument, or choose "Only that instrument" if nothing else is playing.`);
+  showError(`No ${what} was found in this recording. Try another instrument, or choose "Just that instrument" if nothing else is playing.`);
 }
 
 // ------------------------------------------------------------------ showing the sheet
@@ -152,6 +159,7 @@ function draw() {
 }
 
 function drawingFailed(err) {
+  if (writing) finish();
   console.error(err);
   showError('The score could not be drawn. Undo the last change and try again.');
 }
@@ -169,7 +177,7 @@ function createApi() {
     document.body.classList.toggle('playing', playing);
   });
   api.error.on(drawingFailed);
-  api.postRenderFinished.on(mark);
+  api.postRenderFinished.on(() => { mark(); if (writing) { finish(); $('result').scrollIntoView(); } });
   window.api = api;
 }
 
