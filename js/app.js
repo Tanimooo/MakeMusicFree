@@ -1,6 +1,7 @@
 import { makeSheet, writeSheet, BEAT, TUNINGS } from './score.js';
 import { boxes, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
 import { toMusicXml } from './musicxml.js';
+import { showStep } from './steps.js';
 import { drawPages, save, toPdf, toPhotos } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -26,21 +27,25 @@ function showError(text) { $('error').textContent = text ?? ''; $('error').hidde
 
 // ------------------------------------------------------------------ choosing a song and listening to it
 
+// js/home.js draws the waveform and plays the recording
+const announce = (detail) => document.dispatchEvent(new CustomEvent('song', { detail }));
+
 async function choose(file) {
   if (!file) return;
   showError();
   $('go').disabled = true;
   $('file-name').textContent = file.name;
   $('file-info').textContent = 'Reading the file';
-  const failed = (text) => { song = null; $('file-info').textContent = 'MP3, WAV, M4A, FLAC or OGG'; showError(text); };
+  const failed = (text) => { song = null; announce(null); $('file-info').textContent = 'MP3, WAV, M4A, FLAC or OGG'; showError(text); };
   if (!file.size) return failed('That file is empty, so the download probably failed. Try getting it again.');
   try {
     const audio = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await file.arrayBuffer());
     if (audio.duration < 3) return failed('That file is shorter than 3 seconds. Pick a longer one.');
     const left = audio.getChannelData(0), right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
     song = { name: file.name.replace(/\.[^.]+$/, ''), mix: [left, right] };
+    announce({ file, samples: left });
     const s = Math.round(audio.duration);
-    $('file-info').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} long. Click to pick a different one.`;
+    $('file-info').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} long. Tap to swap it.`;
     $('go').disabled = false;
   } catch { failed('That file could not be read as audio. Try an MP3 or WAV.'); }
 }
@@ -51,7 +56,28 @@ for (const type of ['dragover', 'dragleave', 'drop']) $('drop').addEventListener
   if (type === 'drop') choose(e.dataTransfer.files[0]);
 });
 
-function finish() { worker?.terminate(); worker = null; $('busy').hidden = true; $('form').hidden = false; }
+// The sample is already written out (by the same listeners), so it opens straight away.
+$('sample').addEventListener('click', async () => {
+  $('sample').disabled = true;
+  try {
+    const [audio, heard] = await Promise.all(['indie-riff.mp3', 'indie-riff.json'].map(async (f) => {
+      const res = await fetch(`samples/${f}`);
+      if (!res.ok) throw new Error(res.status);
+      return f.endsWith('json') ? res.json() : res.blob();
+    }));
+    await choose(new File([audio], 'Sample indie riff.mp3', { type: 'audio/mpeg' }));
+    document.querySelector('[name=instrument][value=guitar]').checked = true;
+    document.querySelector('[name=full][value=""]').checked = true;
+    api?.stop();
+    result = { ...heard, name: 'Sample indie riff' };
+    $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
+    open(fromRecording());
+  } catch (e) { console.error(e); showError("The sample didn't load. Check your connection and try again."); }
+  $('sample').disabled = false;
+});
+
+let writing = false; // step 4: from the worker being done until the score is on the page
+function finish() { writing = false; worker?.terminate(); worker = null; $('busy').hidden = true; $('form').hidden = false; }
 $('cancel').addEventListener('click', finish);
 
 $('form').addEventListener('submit', (e) => {
@@ -63,19 +89,27 @@ $('form').addEventListener('submit', (e) => {
   $('form').hidden = true;
   $('busy').hidden = false;
   $('stage').textContent = 'Starting up';
+  showStep(data.get('full') ? 1 : 2, { instrument: data.get('instrument'), split: !!data.get('full') });
   $('bar').removeAttribute('value');
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   worker.onerror = () => { finish(); showError('Something went wrong while starting. Try the latest Chrome, Edge or Firefox.'); };
   worker.onmessage = ({ data: m }) => {
     if (m.type === 'progress') {
       $('stage').textContent = m.stage;
+      if (m.step) showStep(m.step);
       if (m.value === null) $('bar').removeAttribute('value'); else $('bar').value = m.value;
     } else if (m.type === 'error') { finish(); showError(m.message); } else {
-      finish();
-      result = { ...m.result, name };
-      $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
-      const made = fromRecording();
-      if (made) open(made); else nothingFound();
+      writing = true;
+      showStep(4);
+      $('stage').textContent = 'Writing it out';
+      $('bar').removeAttribute('value');
+      setTimeout(() => { // let step 4 show first
+        if (!writing) return;
+        result = { ...m.result, name };
+        $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
+        const made = fromRecording();
+        if (made) open(made); else { finish(); nothingFound(); }
+      }, 60);
     }
   };
   worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full') });
@@ -85,7 +119,7 @@ const fromRecording = () => makeSheet(result, { title: sheet && result.name === 
 
 function nothingFound() {
   const what = { guitar: 'guitar', piano: 'piano', drums: 'drum part' }[result.instrument];
-  showError(`No ${what} was found in this recording. Try another instrument, or choose "Only that instrument" if nothing else is playing.`);
+  showError(`No ${what} was found in this recording. Try another instrument, or choose "Just that instrument" if nothing else is playing.`);
 }
 
 // ------------------------------------------------------------------ showing the sheet
@@ -125,6 +159,7 @@ function draw() {
 }
 
 function drawingFailed(err) {
+  if (writing) finish();
   console.error(err);
   showError('The score could not be drawn. Undo the last change and try again.');
 }
@@ -133,7 +168,7 @@ function createApi() {
   api = new alphaTab.AlphaTabApi($('score'), {
     core: { fontDirectory: `${VENDOR}font/`, scriptFile: `${VENDOR}alphaTab.min.js`, includeNoteBounds: true },
     player: { enablePlayer: true, soundFont: `${VENDOR}soundfont/default.sf3`, scrollOffsetY: -170 },
-    display: { scale: 0.95 },
+    display: { scale: 0.95, resources: { staffLineColor: '#18181b', barSeparatorColor: '#18181b', barNumberColor: '#18181b', mainGlyphColor: '#18181b', scoreInfoColor: '#18181b' } },
   });
   api.playerReady.on(() => { $('play').disabled = false; });
   api.playerStateChanged.on((e) => {
@@ -142,7 +177,7 @@ function createApi() {
     document.body.classList.toggle('playing', playing);
   });
   api.error.on(drawingFailed);
-  api.postRenderFinished.on(mark);
+  api.postRenderFinished.on(() => { mark(); if (writing) { finish(); $('result').scrollIntoView(); } });
   window.api = api;
 }
 

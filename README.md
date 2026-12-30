@@ -1,4 +1,4 @@
-# Make Music Free
+# TrainTanmay Music
 
 Turns a song into guitar tab, piano sheet music or a drum chart, in your browser. Free, no account, and the song never leaves your computer.
 
@@ -6,12 +6,14 @@ Turns a song into guitar tab, piano sheet music or a drum chart, in your browser
 Any static web server works, for example `python -m http.server` in this folder, then open http://localhost:8000.
 
 ## How it is laid out
-- `index.html`, `style.css`, `js/home.js`: the page and its opening screen
+- `theme.css`: shared colours, fonts, keys (`.key`, `.key.primary`), `.frame`, `.sticker`, `.mono`. Use these on every screen
+- `index.html`, `style.css`, `js/home.js`: the page, its layout, and the cassette deck
+- `js/steps.js`: the 4-stage progress display; the worker moves it by sending `step: 1` to `4` with its progress messages
+- `samples/`: an original riff made by `tools/make_sample.py`, and what the app heard in it
 - `js/app.js`: file choosing, progress, showing the score, undo, playback
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
-- `test/`: run with `npm test`
 - `js/musicxml.js`, `js/export.js`: exports
 - `test/`: run with `npm test`; checks that MusicXML, MIDI and Guitar Pro hold the same notes as the sheet
 - `models/`: the detection models; `tools/export_models.py` rebuilds piano and drums

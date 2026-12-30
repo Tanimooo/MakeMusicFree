@@ -1,11 +1,11 @@
-/* The editing panel and the highlight on the score. Colours and fonts come from style.css. */
+/* The editing panel and the highlight on the score. Colours and fonts come from theme.css. */
 #editor { display: grid; gap: 10px; padding-top: 10px; border-top: 1.5px solid var(--ink); }
 #editor p { margin: 0; }
 #editor .keys { font-size: 0.85rem; }
 #editor .neck { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #editor .neck label { display: grid; justify-items: center; font-size: 0.8rem; }
 #editor .neck label.drum { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: inherit; }
-#editor .neck input { width: 52px; text-align: center; }
+#editor .neck input { width: 52px; padding-inline: 4px; text-align: center; }
 #editor .neck .on input { background: var(--accent, var(--lime)); }
 #editor .chip { display: inline-flex; align-items: center; border: 1.5px solid var(--ink); border-radius: 9px; }
 #editor .chip button { border: 0; padding: 7px 9px; background: none; color: inherit; box-shadow: none; }
