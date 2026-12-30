@@ -84,6 +84,20 @@ export async function toPhotos(pages, name) {
   return { file: zip(files), ext: 'zip' };
 }
 
+/** Opens the browser's print window with these pages. */
+export function printPages(pages) {
+  document.getElementById('print-pages')?.remove();
+  const frame = document.createElement('iframe');
+  frame.id = 'print-pages';
+  frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
+  document.body.append(frame);
+  const doc = frame.contentDocument, style = doc.createElement('style');
+  style.textContent = '@page { size: A4; margin: 0 } body { margin: 0 } img { display: block; width: 100%; break-after: page } img:last-child { break-after: auto }';
+  doc.head.append(style);
+  const imgs = pages.map((p) => { const img = doc.createElement('img'); img.src = p.toDataURL('image/png'); doc.body.append(img); return img; });
+  Promise.all(imgs.map((i) => i.decode())).then(() => frame.contentWindow.print());
+}
+
 function trim(page) { // cut the empty bottom off a single short page
   const { data } = page.getContext('2d').getImageData(0, 0, page.width, page.height);
   let last = data.length - 4;

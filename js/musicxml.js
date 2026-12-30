@@ -1,10 +1,14 @@
 // Writes a sheet as MusicXML, which MuseScore, Sibelius, Finale and Dorico can open.
-import { chordFrets, parseChord } from './chords.js';
-import { BEAT, TUNINGS, pieces, shownVoices } from './score.js';
+import { parseChord } from './chords.js';
+import { BEAT, TUNINGS, firstFret, pieces, shapeOf, shownVoices } from './score.js';
 
 const VALUE = { 48: ['whole'], 36: ['half', 1], 24: ['half'], 12: ['quarter'], 9: ['eighth', 1], 6: ['eighth'], 3: ['16th'], 8: ['quarter', 0, 1], 4: ['eighth', 0, 1] };
 const FIFTHS = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, Db: -5, Ab: -4, Eb: -3, Bb: -2, F: -1 };
-const KIND = { '': 'major', m: 'minor', 7: 'dominant', m7: 'minor-seventh', maj7: 'major-seventh', sus4: 'suspended-fourth' };
+const KIND = {
+  '': 'major', m: 'minor', 7: 'dominant', m7: 'minor-seventh', maj7: 'major-seventh', sus4: 'suspended-fourth', sus2: 'suspended-second', 6: 'major-sixth', m6: 'minor-sixth',
+  9: 'dominant-ninth', m9: 'minor-ninth', maj9: 'major-ninth', add9: 'major', '7sus4': 'suspended-fourth', dim: 'diminished', dim7: 'diminished-seventh', m7b5: 'half-diminished', aug: 'augmented', 5: 'power',
+};
+const ADDED = { add9: 9, '7sus4': 7 }; // notes on top of what KIND says
 const KIT = { 35: ['Kick', 'F', 4], 38: ['Snare', 'C', 5], 47: ['Tom', 'D', 5], 42: ['Hi-hat', 'G', 5, 'x'], 49: ['Crash', 'A', 5, 'x'] };
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -14,7 +18,7 @@ function pitchXml(p, fifths) {
   return `<pitch><step>${name[0]}</step>${alter ? `<alter>${alter}</alter>` : ''}<octave>${Math.floor(p / 12) - 1}</octave></pitch>`;
 }
 
-/** view: 'full' or 'chords', the same as on screen */
+/** view: the same as for writeSheet */
 export function toMusicXml(sheet, view = 'full') {
   const { instrument, bars, perBar } = sheet, barTicks = perBar * BEAT;
   const fifths = FIFTHS[sheet.key?.signature] ?? 0;
@@ -35,11 +39,13 @@ export function toMusicXml(sheet, view = 'full') {
         while (chords.length && chords[0].t <= p.t) {
           const c = chords.shift(), q = parseChord(c.name);
           if (!q) { out.push(`<direction placement="above"><direction-type><words>${esc(c.name)}</words></direction-type></direction>`); continue; }
-          const alter = c.name[1] === '#' ? 1 : c.name[1] === 'b' ? -1 : 0;
-          const f = instrument === 'guitar' ? chordFrets(q, tune) : null;
-          const played = f?.filter((v) => v !== null && v > 0) ?? [], base = played.length && Math.max(...played) > 4 ? Math.min(...played) : 1;
-          const frame = f ? `<frame><frame-strings>6</frame-strings><frame-frets>4</frame-frets>${base > 1 ? `<first-fret>${base}</first-fret>` : ''}${f.map((v, s) => (v === null ? '' : `<frame-note><string>${6 - s}</string><fret>${v}</fret></frame-note>`)).join('')}</frame>` : '';
-          out.push(`<harmony><root><root-step>${c.name[0]}</root-step>${alter ? `<root-alter>${alter}</root-alter>` : ''}</root><kind text="${esc(q.type)}">${KIND[q.type]}</kind>${frame}</harmony>`);
+          const f = instrument === 'guitar' ? shapeOf(sheet, c.name) : null;
+          const base = f ? firstFret(f) : 1;
+          const frame = f ? `<frame><frame-strings>6</frame-strings><frame-frets>${Math.max(4, Math.max(...f) - base + 1)}</frame-frets>${base > 1 ? `<first-fret>${base}</first-fret>` : ''}${f.map((v, s) => (v === null ? '' : `<frame-note><string>${6 - s}</string><fret>${v}</fret></frame-note>`)).join('')}</frame>` : '';
+          const [, root, text, low] = /^(.[#b]?)(.*?)(?:\/(.*))?$/.exec(c.name);
+          const step = (tag, n) => `<${tag}><${tag}-step>${n[0]}</${tag}-step>${n[1] ? `<${tag}-alter>${n[1] === '#' ? 1 : -1}</${tag}-alter>` : ''}</${tag}>`;
+          const added = ADDED[q.type] ? `<degree><degree-value>${ADDED[q.type]}</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>` : '';
+          out.push(`<harmony>${step('root', root)}<kind text="${esc(text)}">${KIND[q.type]}</kind>${low ? step('bass', low) : ''}${added}${frame}</harmony>`);
         }
         const beatAt = p.t % BEAT; // a triplet always fills one beat
         const bracket = triplet ? `${beatAt === 0 ? '<tuplet type="start"/>' : ''}${beatAt + p.take === BEAT ? '<tuplet type="stop"/>' : ''}` : '';
