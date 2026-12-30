@@ -126,7 +126,10 @@ function open(next) {
   document.querySelectorAll('[data-for]').forEach((el) => {
     el.hidden = !el.dataset.for.split(' ').includes(sheet.instrument) || ('raw' in el.dataset && !result);
   });
-  $('note').textContent = sheet.guessedBeats ? 'No steady beat was found, so the bar lines are a guess.' : '';
+  $('note').textContent = [
+    result?.arranged && `There is hardly any ${sheet.instrument} in this song, so this is what the other instruments play, written for ${sheet.instrument}.`,
+    sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.',
+  ].filter(Boolean).join(' ');
   draw();
   $('result').scrollIntoView();
 }
