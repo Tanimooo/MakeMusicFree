@@ -71,6 +71,29 @@ test('switching drums', () => {
   assert.deepEqual(s.voices[0][0].n.map((n) => n.p), [38, 42]);
 });
 
+test('every edit to an event clears how sure the detection was, and leaves other events alone', () => {
+  const edits = {
+    swap: (s, sel) => press(s, sel, '9'), shorter: (s, sel) => press(s, sel, '['),
+    later: (s, sel) => ed.nudge(s, 0, ed.eventAt(s, 0, sel.t), 1), split: (s, sel) => ed.split(s, 0, ed.eventAt(s, 0, sel.t)),
+  };
+  for (const [name, edit] of Object.entries(edits)) {
+    const s = make('guitar');
+    for (const e of s.voices[0]) for (const n of e.n) n.c = 0.2;
+    edit(s, { voice: 0, t: 12, rest: 12, line: 2 });
+    const left = s.voices[0].filter((e) => e.n.some((n) => 'c' in n)).map((e) => e.t);
+    assert.deepEqual(left, [0, 28, 60], name);
+  }
+});
+
+test('adding and deleting bars keeps the recording lined up', () => {
+  const s = make('guitar');
+  s.sync = Array.from({ length: 12 }, (_, i) => [i, i + 1]);
+  ed.insertBar(s, 1);
+  assert.deepEqual([s.sync.length, s.sync[3], s.sync[4], s.sync[7], s.sync[8]], [16, [3, 4], null, null, [4, 5]]);
+  ed.deleteBar(s, 0);
+  assert.deepEqual([s.sync.length, s.sync[0], s.sync[4]], [12, null, [4, 5]]);
+});
+
 test('chord names: a name written over a later note is found, replaced and cleared', () => {
   const s = make('guitar'); // the G at 48 is drawn over the note at 60 when the rest before it is skipped
   assert.equal(ed.chordAt(s, 60, 47).name, 'G');

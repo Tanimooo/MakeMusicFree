@@ -9,9 +9,13 @@ const nextStart = (sheet, voice, t) => Math.min(sheet.bars * sheet.perBar * BEAT
 /** The nearest place on the grid at or before t. */
 const snap = (sheet, t) => t - ((t % BEAT) % stepAt(sheet, t));
 
+/** Mark an event as checked by a person: notes without `c` (how sure the detection was) are never hidden. */
+const checked = (ev) => { for (const n of ev.n) delete n.c; };
+
 /** Replace the notes sounding at t. An empty list leaves a rest; on a rest, this adds notes. */
 export function setNotes(sheet, voice, t, notes, restLength = BEAT) {
   const list = sheet.voices[voice], ev = eventAt(sheet, voice, t);
+  notes = notes.map(({ c, ...n }) => n);
   if (ev) {
     if (notes.length) ev.n = notes; else list.splice(list.indexOf(ev), 1);
   } else if (notes.length) {
@@ -34,14 +38,22 @@ export function nudge(sheet, voice, ev, dir) {
   if (t < 0 || (prev && t <= prev.t) || t >= nextStart(sheet, voice, ev.t)) return null;
   if (prev && prev.t + prev.d > t) prev.d = t - prev.t;
   ev.t = t;
+  checked(ev);
   ev.d = Math.max(stepAt(sheet, t), snap(sheet, t + Math.min(ev.d, nextStart(sheet, voice, t) - t)) - t);
   return t;
+}
+
+export function setLength(ev, d) {
+  if (ev.d === d) return;
+  ev.d = d;
+  checked(ev);
 }
 
 /** Turn one note into two of half the length. */
 export function split(sheet, voice, ev) {
   const first = snap(sheet, ev.t + Math.floor(ev.d / 2)) - ev.t;
   if (first <= 0) return false;
+  checked(ev);
   sheet.voices[voice].push({ t: ev.t + first, d: ev.d - first, n: structuredClone(ev.n) });
   sheet.voices[voice].sort((a, b) => a.t - b.t);
   ev.d = first;
@@ -64,6 +76,7 @@ export function insertBar(sheet, bar) {
   }
   for (const c of sheet.chords) if (c.t >= at) c.t += len;
   sheet.triplets = sheet.triplets.map((b) => (b >= bar * sheet.perBar ? b + sheet.perBar : b));
+  sheet.sync?.splice(bar * sheet.perBar, 0, ...new Array(sheet.perBar).fill(null)); // no such place in the recording
   sheet.bars++;
 }
 
@@ -77,6 +90,7 @@ export function deleteBar(sheet, bar) {
   if (inside && !kept.some((c) => c.t === from)) kept.push({ ...inside, t: from });
   sheet.chords = kept.sort((a, b) => a.t - b.t);
   sheet.triplets = sheet.triplets.filter((b) => Math.floor(b / sheet.perBar) !== bar).map((b) => (b >= (bar + 1) * sheet.perBar ? b - sheet.perBar : b));
+  sheet.sync?.splice(bar * sheet.perBar, sheet.perBar);
   sheet.bars--;
   sheet.chords = sheet.chords.filter((c) => c.t < sheet.bars * len);
 }
@@ -114,7 +128,7 @@ export function resize(sheet, sel, dir) {
   const ev = eventAt(sheet, sel.voice, sel.t);
   if (!ev) return;
   const all = lengthChoices(sheet, sel.voice, ev);
-  ev.d = all[all.indexOf(ev.d) + dir] ?? ev.d;
+  setLength(ev, all[all.indexOf(ev.d) + dir] ?? ev.d);
 }
 
 /**
@@ -280,7 +294,7 @@ export function showPanel(panel, sheet, sel, { change, move, pick }) {
       const len = make('select');
       for (const d of lengthChoices(sheet, voice, ev)) len.add(new Option(LENGTHS[d] ?? `${+(d / BEAT).toFixed(2)} beats`, d, false, d === ev.d));
       len.dataset.keep = 'len';
-      len.onchange = () => edit((s, e) => { e.d = +len.value; return e.t; });
+      len.onchange = () => edit((s, e) => { setLength(e, +len.value); return e.t; });
       row.append(make('label', {}, 'Length ', len));
     }
     row.append(
