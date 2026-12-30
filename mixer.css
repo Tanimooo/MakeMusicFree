@@ -1,5 +1,5 @@
 /* The mixer strip above the score: a key per track with its solo key, and the Simplifier. Colours and keys come from theme.css. */
-#mixer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px 14px; margin-bottom: 16px; font-size: 0.92rem; }
+#mixer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 14px; margin-bottom: 16px; font-size: 0.92rem; }
 .tracks { display: flex; flex-wrap: wrap; gap: 12px 18px; }
 .track { display: flex; gap: 6px; }
 .track .key { padding: 7px 12px; }
@@ -9,7 +9,7 @@
 .track .key[aria-pressed=true] { background: var(--cobalt); color: var(--white); }
 .track .key[data-do=solo][aria-pressed=true] { background: var(--lime); color: var(--ink); }
 .simplifier { display: flex; align-items: center; gap: 12px; font-weight: 600; }
-#simplify { appearance: none; width: 170px; height: 28px; margin: 0; background: none; cursor: pointer; }
+#simplify { appearance: none; width: 130px; height: 28px; margin: 0; background: none; cursor: pointer; }
 #simplify::-webkit-slider-runnable-track { height: 8px; border: var(--rule); border-radius: 4px; background: var(--cream); }
 #simplify::-moz-range-track { height: 4px; border: var(--rule); border-radius: 4px; background: var(--cream); }
 #simplify::-webkit-slider-thumb { appearance: none; width: 18px; height: 26px; margin-top: -11px; border: var(--rule); border-radius: 5px; background: var(--cobalt); box-shadow: 2px 2px 0 var(--ink); }
