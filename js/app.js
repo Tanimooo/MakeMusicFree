@@ -1,0 +1,348 @@
+import { makeSheet, writeSheet, BEAT, TUNINGS } from './score.js';
+import { boxes, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
+import { toMusicXml } from './musicxml.js';
+import { drawPages, save, toPdf, toPhotos } from './export.js';
+
+const $ = (id) => document.getElementById(id);
+const RATE = 44100, VENDOR = new URL('../vendor/alphatab/', import.meta.url).href;
+let song = null, worker = null, api = null;
+let result = null; // what was heard; null when an earlier sheet was reopened
+let sheet = null, undo = [], redo = [], selected = null, edited = false;
+let playing = false, follow = false, typed = null, holding = false, stale = false;
+
+// Multi-core processing needs a service worker on GitHub Pages; the page reloads once to pick it up.
+if ('serviceWorker' in navigator && !window.crossOriginIsolated && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').then(async () => {
+    await navigator.serviceWorker.ready;
+    if (!sessionStorage.getItem('reloaded') && !song && !sheet) { sessionStorage.setItem('reloaded', '1'); location.reload(); }
+  }).catch(() => {});
+}
+
+for (const [key, t] of Object.entries(TUNINGS)) $('tuning').add(new Option(t.label, key));
+$('capo').add(new Option('Easiest', 'auto'));
+for (let c = 0; c <= 7; c++) $('capo').add(new Option(c ? `Fret ${c}` : 'None', c));
+
+function showError(text) { $('error').textContent = text ?? ''; $('error').hidden = !text; }
+
+// ------------------------------------------------------------------ choosing a song and listening to it
+
+async function choose(file) {
+  if (!file) return;
+  showError();
+  $('go').disabled = true;
+  $('file-name').textContent = file.name;
+  $('file-info').textContent = 'Reading the file';
+  const failed = (text) => { song = null; $('file-info').textContent = 'MP3, WAV, M4A, FLAC or OGG'; showError(text); };
+  if (!file.size) return failed('That file is empty, so the download probably failed. Try getting it again.');
+  try {
+    const audio = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await file.arrayBuffer());
+    if (audio.duration < 3) return failed('That file is shorter than 3 seconds. Pick a longer one.');
+    const left = audio.getChannelData(0), right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
+    song = { name: file.name.replace(/\.[^.]+$/, ''), mix: [left, right] };
+    const s = Math.round(audio.duration);
+    $('file-info').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} long. Click to pick a different one.`;
+    $('go').disabled = false;
+  } catch { failed('That file could not be read as audio. Try an MP3 or WAV.'); }
+}
+$('file').addEventListener('change', () => choose($('file').files[0]));
+for (const type of ['dragover', 'dragleave', 'drop']) $('drop').addEventListener(type, (e) => {
+  e.preventDefault();
+  $('drop').classList.toggle('over', type === 'dragover');
+  if (type === 'drop') choose(e.dataTransfer.files[0]);
+});
+
+function finish() { worker?.terminate(); worker = null; $('busy').hidden = true; $('form').hidden = false; }
+$('cancel').addEventListener('click', finish);
+
+$('form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const data = new FormData($('form')), { name, mix } = song;
+  showError();
+  api?.stop();
+  $('result').hidden = true;
+  $('form').hidden = true;
+  $('busy').hidden = false;
+  $('stage').textContent = 'Starting up';
+  $('bar').removeAttribute('value');
+  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker.onerror = () => { finish(); showError('Something went wrong while starting. Try the latest Chrome, Edge or Firefox.'); };
+  worker.onmessage = ({ data: m }) => {
+    if (m.type === 'progress') {
+      $('stage').textContent = m.stage;
+      if (m.value === null) $('bar').removeAttribute('value'); else $('bar').value = m.value;
+    } else if (m.type === 'error') { finish(); showError(m.message); } else {
+      finish();
+      result = { ...m.result, name };
+      $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto';
+      const made = fromRecording();
+      if (made) open(made); else nothingFound();
+    }
+  };
+  worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full') });
+});
+
+const fromRecording = () => makeSheet(result, { title: sheet && result.name === result.shown ? sheet.title : result.name, tuning: $('tuning').value, detail: $('detail').value, capo: $('capo').value });
+
+function nothingFound() {
+  const what = { guitar: 'guitar', piano: 'piano', drums: 'drum part' }[result.instrument];
+  showError(`No ${what} was found in this recording. Try another instrument, or choose "Only that instrument" if nothing else is playing.`);
+}
+
+// ------------------------------------------------------------------ showing the sheet
+
+function open(next) {
+  sheet = next; undo = []; redo = []; selected = null; edited = false;
+  if (result) result.shown = result.name;
+  $('view').value = 'full';
+  setEditing(false);
+  $('result').hidden = false;
+  document.querySelectorAll('[data-for]').forEach((el) => {
+    el.hidden = !el.dataset.for.split(' ').includes(sheet.instrument) || ('raw' in el.dataset && !result);
+  });
+  $('note').textContent = [
+    result?.arranged && `There is hardly any ${sheet.instrument} in this song, so this is what the other instruments play, written for ${sheet.instrument}.`,
+    sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.',
+  ].filter(Boolean).join(' ');
+  draw();
+  $('result').scrollIntoView();
+}
+
+function draw() {
+  const chords = [...new Set(sheet.chords.map((c) => c.name).filter(Boolean))];
+  $('title').value = sheet.title;
+  $('tempo').value = sheet.tempo;
+  $('facts').textContent = [`${sheet.bars} bars, ${sheet.perBar} beats in each`, sheet.key && `probably ${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`, chords.length && `chords: ${chords.join(', ')}`].filter(Boolean).join('. ').replace(/\. ([a-z])/g, (_, c) => `. ${c.toUpperCase()}`);
+  $('undo').disabled = !undo.length;
+  $('redo').disabled = !redo.length;
+  if (!api) createApi();
+  $('selected').hidden = true;
+  try {
+    // keeping the old drawing in place until the new one is ready stops the page from jumping
+    api.renderScore(alphaTab.importer.ScoreLoader.loadAlphaTex(writeSheet(sheet, $('view').value), api.settings), [0], { reuseViewport: true });
+  } catch (err) { drawingFailed(err); }
+  refreshPanel();
+  try { localStorage.setItem('sheet', JSON.stringify(sheet)); } catch { /* storage off or full */ }
+}
+
+function drawingFailed(err) {
+  console.error(err);
+  showError('The score could not be drawn. Undo the last change and try again.');
+}
+
+function createApi() {
+  api = new alphaTab.AlphaTabApi($('score'), {
+    core: { fontDirectory: `${VENDOR}font/`, scriptFile: `${VENDOR}alphaTab.min.js`, includeNoteBounds: true },
+    player: { enablePlayer: true, soundFont: `${VENDOR}soundfont/default.sf3`, scrollOffsetY: -170 },
+    display: { scale: 0.95 },
+  });
+  api.playerReady.on(() => { $('play').disabled = false; });
+  api.playerStateChanged.on((e) => {
+    playing = e.state === 1;
+    $('play').textContent = playing ? 'Pause' : 'Play';
+    document.body.classList.toggle('playing', playing);
+  });
+  api.error.on(drawingFailed);
+  api.postRenderFinished.on(mark);
+  window.api = api;
+}
+
+const beatsOf = (voice) => api.score.tracks[0].staves[voice]?.bars.flatMap((b) => b.voices[0].beats) ?? [];
+const indexOf = (list, t) => list.findLastIndex((b) => tickOf(sheet, b) <= t);
+
+/** Put the highlight over the selected place, and over the one note or string in it. */
+function mark() {
+  const list = editing() && selected && api.score ? beatsOf(selected.voice) : [];
+  const all = list.length ? api.boundsLookup?.findBeats(list[indexOf(list, selected.t)]) : null;
+  $('selected').hidden = $('selected-note').hidden = !all?.length;
+  if (!all?.length) return;
+  const { place, note } = boxes(sheet, selected, all);
+  const put = (el, b, by) => Object.assign(el.style, { left: `${b.x - by}px`, top: `${b.y - by}px`, width: `${b.w + 2 * by}px`, height: `${b.h + 2 * by}px` });
+  put($('selected'), place, 4);
+  $('selected-note').hidden = !note;
+  if (note) put($('selected-note'), note, 2);
+  if (!follow) return;
+  follow = false;
+  const box = $('selected').getBoundingClientRect(), tools = document.querySelector('.tools');
+  const top = getComputedStyle(tools).position === 'sticky' ? tools.offsetHeight + 24 : 16;
+  const bottom = getComputedStyle($('editor')).position === 'fixed' ? $('editor').offsetHeight + 16 : 16;
+  if (box.top < top || box.bottom > innerHeight - bottom) scrollBy({ top: box.top - Math.max(top, (innerHeight - bottom - box.height) / 2) });
+}
+
+// ------------------------------------------------------------------ editing
+
+const editing = () => $('edit').getAttribute('aria-pressed') === 'true';
+function setEditing(on) {
+  $('edit').setAttribute('aria-pressed', on);
+  $('edit').textContent = on ? 'Done' : 'Edit';
+  $('editor').hidden = !on;
+  document.body.classList.toggle('editing', on);
+  if (!api) return;
+  api.settings.player.enableUserInteraction = !on; // clicks select notes while editing, and move the playhead otherwise
+  api.updateSettings();
+}
+$('edit').addEventListener('click', () => {
+  setEditing(!editing());
+  if (editing() && $('view').value !== 'full') { $('view').value = 'full'; draw(); }
+  refreshPanel(); mark();
+});
+
+function refreshPanel() {
+  if (!editing()) return;
+  if (holding) { stale = true; return; }
+  const keep = document.activeElement?.dataset?.keep, was = $('paper').getBoundingClientRect().top;
+  if (selected) {
+    const list = beatsOf(selected.voice), before = list[indexOf(list, selected.t) - 1];
+    selected.from = before ? tickOf(sheet, before) : -1;
+  }
+  showPanel($('editor'), sheet, selected, { change, move, pick: (line) => select({ ...selected, line }) });
+  if (keep) $('editor').querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
+  // a taller or shorter panel would push the score away from under the mouse
+  scrollBy({ top: $('paper').getBoundingClientRect().top - was, behavior: 'instant' });
+}
+
+// A click on a button first commits the box being typed in. Rebuilding the panel then would remove the button mid-click.
+$('editor').addEventListener('pointerdown', () => { holding = true; });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(() => {
+  holding = false;
+  if (stale) { stale = false; refreshPanel(); }
+}));
+
+/** Let the player sound the selected notes. */
+function hear() {
+  if (!$('hear').checked || playing || !selected || !api.isReadyForPlayback) return;
+  const list = beatsOf(selected.voice), beat = list[indexOf(list, selected.t)];
+  if (beat && !beat.isRest) api.playBeat(beat);
+}
+
+function select(next) {
+  selected = next; typed = null; follow = true;
+  refreshPanel(); mark(); hear();
+}
+
+/** line: the string or pitch to select afterwards. again: part of the same edit as the last one, for undo. */
+function change(fn, line, again = false) {
+  const before = JSON.stringify(sheet), t = fn(sheet);
+  if (JSON.stringify(sheet) === before) return refreshPanel();
+  if (!again) undo.push(before);
+  redo = []; edited = true; typed = null; showError();
+  if (undo.length > 200) undo.shift();
+  if (selected) {
+    if (typeof t === 'number') selected.t = t;
+    selected.line = pickLine(sheet, selected, line === undefined ? selected.line : line);
+    selected.rest = BEAT;
+  }
+  $('note').textContent = '';
+  draw(); hear();
+}
+
+function step(from, to) {
+  if (!from.length) return;
+  to.push(JSON.stringify(sheet));
+  sheet = JSON.parse(from.pop());
+  typed = null; showError();
+  if (selected && selected.t >= sheet.bars * sheet.perBar * BEAT) selected = null;
+  if (selected) selected.line = pickLine(sheet, selected, selected.line);
+  $('note').textContent = '';
+  if (result) { $('tuning').value = sheet.tuning; if ($('capo').value !== 'auto') $('capo').value = sheet.capo; }
+  draw();
+}
+$('undo').addEventListener('click', () => step(undo, redo));
+$('redo').addEventListener('click', () => step(redo, undo));
+
+function move(dir) {
+  const list = beatsOf(selected.voice), next = list[indexOf(list, selected.t) + dir];
+  if (!next) return;
+  const place = placeOf(sheet, next);
+  select({ ...place, line: pickLine(sheet, place, selected.line) });
+}
+
+// The place is looked up on the way down, because letting go of a text box can redraw the score before the click arrives.
+let pressed = null;
+$('score').addEventListener('pointerdown', (e) => {
+  const at = $('score').getBoundingClientRect();
+  pressed = editing() && api.boundsLookup ? hit(sheet, api.boundsLookup, e.clientX - at.left, e.clientY - at.top) : null;
+}, true);
+$('score').addEventListener('click', () => { if (pressed) select(pressed); pressed = null; });
+
+addEventListener('keydown', (e) => {
+  if ($('result').hidden) return;
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox';
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !typing && (key === 'z' || key === 'y')) {
+    e.preventDefault();
+    if (key === 'y' || e.shiftKey) step(redo, undo); else step(undo, redo);
+  } else if (editing() && selected && !typing) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowLeft') move(-1);
+    else if (e.key === 'ArrowRight') move(1);
+    else if (e.key === 'Escape') select(null);
+    else {
+      const recent = typed && Date.now() - typed.at < 1200 ? typed.fret : null;
+      const act = keyAction(sheet, selected, { key: e.key, shift: e.shiftKey, typed: recent });
+      if (!act) return;
+      if (act.edit) change(act.edit, act.line, act.again); else select({ ...selected, line: act.line });
+      if (act.typed != null) typed = { fret: act.typed, at: Date.now() };
+    }
+    e.preventDefault();
+  }
+});
+
+$('title').addEventListener('change', () => change((s) => { s.title = $('title').value.trim(); }));
+$('tempo').addEventListener('change', () => change((s) => { s.tempo = Math.max(30, Math.min(300, Math.round(+$('tempo').value) || s.tempo)); }));
+$('view').addEventListener('change', () => { if ($('view').value === 'chords') setEditing(false); draw(); });
+for (const id of ['detail', 'tuning', 'capo']) $(id).addEventListener('change', () => {
+  const next = fromRecording();
+  if (!next) { $('note').textContent = 'No notes are left with that setting. Try another.'; return; }
+  const had = edited;
+  selected = null;
+  change((s) => { Object.assign(s, next); });
+  if (had) $('note').textContent = 'This was written out again from the recording, without your edits. Undo brings them back.';
+  edited = false;
+});
+
+// ------------------------------------------------------------------ playing and exporting
+
+$('play').addEventListener('click', () => {
+  if (!playing && editing() && selected) api.tickPosition = selected.t * 80;
+  api.playPause();
+});
+$('speed').addEventListener('change', () => { api.playbackSpeed = +$('speed').value; });
+document.addEventListener('click', (e) => { if (!e.target.closest('#export')) $('export').open = false; });
+
+$('export').addEventListener('click', async (e) => {
+  const kind = e.target.dataset.export;
+  if (!kind) return;
+  $('export').open = false;
+  $('note').textContent = '';
+  const name = sheet.title || 'Untitled';
+  try {
+    if (kind === 'print') api.print();
+    else if (kind === 'musicxml') save(new Blob([toMusicXml(sheet, $('view').value)], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`);
+    else if (kind === 'gp') save(new Blob([new alphaTab.exporter.Gp7Exporter().export(api.score, api.settings)]), `${name}.gp`);
+    else if (kind === 'midi') {
+      const midi = new alphaTab.midi.MidiFile();
+      new alphaTab.midi.MidiFileGenerator(api.score, api.settings, new alphaTab.midi.AlphaSynthMidiFileHandler(midi, true)).generate();
+      save(new Blob([midi.toBinary()], { type: 'audio/midi' }), `${name}.mid`);
+    } else {
+      $('note').textContent = 'Drawing the pages';
+      const pages = await drawPages(api.score, api.settings);
+      if (kind === 'pdf') save(await toPdf(pages, name), `${name}.pdf`);
+      else { const { file, ext } = await toPhotos(pages, name); save(file, `${name}.${ext}`); }
+      $('note').textContent = kind === 'photo' && pages.length > 1 ? `Saved ${pages.length} photos, one per page, in a zip file.` : '';
+    }
+  } catch (err) {
+    console.error(err);
+    $('note').textContent = 'That export did not work. Please try again.';
+  }
+});
+
+// ------------------------------------------------------------------ picking up where you left off
+
+try {
+  const old = JSON.parse(localStorage.getItem('sheet'));
+  if (old?.voices) {
+    $('reopen').hidden = false;
+    $('reopen').textContent = `Reopen ${old.title || 'your last sheet'} (${old.instrument})`;
+    $('reopen').addEventListener('click', () => { result = null; open(old); });
+  }
+} catch { /* nothing usable saved */ }

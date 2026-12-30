@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make Music Free</title>
+<meta name="description" content="Turn a song into guitar tab, piano sheet music or a drum chart you can edit. Free, and your song never leaves your computer.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231d4a39'/><path d='M12 22V9l11-2v12' fill='none' stroke='%23d3f36b' stroke-width='2.5'/><circle cx='9.500' cy='22' r='3' fill='%23d3f36b'/><circle cx='20.500' cy='19' r='3' fill='%23d3f36b'/></svg>">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<nav id="menu" aria-label="Menu" inert>
+  <a href="#make"><small>01</small><span>Write out a song</span></a>
+  <a href="#how"><small>02</small><span>How it works</span></a>
+  <a href="#accuracy"><small>03</small><span>How accurate is it?</span></a>
+  <a href="#credits"><small>04</small><span>Who made the parts</span></a>
+</nav>
+<div id="page">
+  <aside id="rail">
+    <a href="#top" class="wordmark">makemusicfree</a>
+    <button id="menu-button" type="button" aria-expanded="false" aria-controls="menu" aria-label="Open the menu"><i></i><i></i><i></i></button>
+  </aside>
+  <div id="content">
+    <div class="ticker" aria-hidden="true"><p></p></div>
+    <header id="top">
+      <svg id="strings" aria-hidden="true"></svg>
+      <h1 aria-label="Any song in. Sheet music out.">
+        <span aria-hidden="true"><b>Any</b> <b>song</b> <b>in.</b></span>
+        <span aria-hidden="true"><b>Sheet</b> <b>music</b> <b>out.</b></span>
+      </h1>
+      <p class="lead">Guitar tab, piano sheet music and drum charts, made on your own computer. No account, no price, and nothing gets uploaded.</p>
+      <a href="#make" class="pill">Choose a song</a>
+    </header>
+
+    <main>
+      <section id="make">
+        <form id="form">
+          <label id="drop" for="file">
+            <strong id="file-name">Choose a song, or drop it here</strong>
+            <span id="file-info">MP3, WAV, M4A, FLAC or OGG</span>
+            <input id="file" type="file" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg">
+          </label>
+          <div class="choices">
+            <fieldset>
+              <legend>What do you play?</legend>
+              <label><input type="radio" name="instrument" value="guitar" checked><span>Guitar</span></label>
+              <label><input type="radio" name="instrument" value="piano"><span>Piano</span></label>
+              <label><input type="radio" name="instrument" value="drums"><span>Drums</span></label>
+            </fieldset>
+            <fieldset>
+              <legend>What is in the recording?</legend>
+              <label><input type="radio" name="full" value="yes" checked><span>A full song</span></label>
+              <label><input type="radio" name="full" value=""><span>Only that instrument</span></label>
+            </fieldset>
+          </div>
+          <div class="go">
+            <button id="go" class="pill" disabled>Write it out</button>
+            <button id="reopen" type="button" class="plain" hidden></button>
+          </div>
+        </form>
+        <div id="busy" hidden aria-live="polite">
+          <p id="stage">Starting up</p>
+          <progress id="bar" max="1"></progress>
+          <button id="cancel" type="button">Cancel</button>
+        </div>
+        <p id="error" role="alert" hidden></p>
+      </section>
+
+      <section id="result" hidden>
+        <div class="summary">
+          <input id="title" aria-label="Song title" maxlength="120">
+          <p id="facts"></p>
+        </div>
+        <div class="tools">
+          <div class="row">
+            <button id="play" type="button" class="solid" disabled>Play</button>
+            <button id="edit" type="button" aria-pressed="false">Edit</button>
+            <button id="undo" type="button" disabled>Undo</button>
+            <button id="redo" type="button" disabled>Redo</button>
+            <details id="export">
+              <summary>Export</summary>
+              <div>
+                <button type="button" data-export="pdf">PDF</button>
+                <button type="button" data-export="photo">Photo (PNG)</button>
+                <button type="button" data-export="midi">MIDI</button>
+                <button type="button" data-export="musicxml">MusicXML</button>
+                <button type="button" data-export="gp">Guitar Pro</button>
+                <button type="button" data-export="print">Print</button>
+              </div>
+            </details>
+          </div>
+          <div class="row">
+            <label>Speed <select id="speed"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100%</option></select></label>
+            <label class="hear"><input id="hear" type="checkbox" checked> Hear notes as you edit</label>
+            <label>Tempo <input id="tempo" type="number" min="30" max="300"></label>
+            <label data-for="guitar piano">Show <select id="view"><option value="full">Every note</option><option value="chords">Chords only</option></select></label>
+            <label data-for="guitar" data-raw>Detail <select id="detail"><option value="simple">Fewer notes</option><option value="normal" selected>Normal</option><option value="full">More notes</option></select></label>
+            <label data-for="guitar" data-raw>Tuning <select id="tuning"></select></label>
+            <label data-for="guitar" data-raw>Capo <select id="capo"></select></label>
+          </div>
+          <div id="editor" hidden></div>
+        </div>
+        <p id="note" role="status"></p>
+        <div id="paper"><div id="score"></div><div id="selected" hidden></div><div id="selected-note" hidden></div></div>
+      </section>
+
+      <section id="how" class="text">
+        <h2>How it works</h2>
+        <ol>
+          <li><strong>It splits the song.</strong> Guitar, piano and drums are pulled apart from the voice and bass.</li>
+          <li><strong>It listens for notes.</strong> A separate listener for each instrument finds what was played, along with the beat, key and chords.</li>
+          <li><strong>It writes them down.</strong> You get tab or sheet music to play along with, fix by hand, and export.</li>
+        </ol>
+        <p>The first song takes longer, because your browser has to download the listeners (up to 220 MB). After that they stay on your computer. A full song usually takes a few minutes.</p>
+        <h3>Can I paste a YouTube link?</h3>
+        <p>No. YouTube's terms do not allow downloading the audio, so this works from a file you already have.</p>
+      </section>
+      <section id="accuracy" class="text">
+        <h2>How accurate is it?</h2>
+        <p>Treat it as a strong first draft, then fix it by ear. Chords, drums and solo piano come out best. Guitar in a busy mix is the hardest: expect some wrong or missing notes. The fingering is a playable suggestion, not necessarily what the guitarist did.</p>
+      </section>
+      <section id="credits" class="text">
+        <h2>Who made the parts</h2>
+        <p>The listening is done by free work from other people: <a href="https://github.com/spotify/basic-pitch">Basic Pitch</a> for notes, <a href="https://github.com/yujia-yan/transkun">Transkun</a> for piano, <a href="https://github.com/MZehren/ADTOF">ADTOF</a> for drums, <a href="https://github.com/CPJKU/beat_this">Beat This!</a> for beats and <a href="https://github.com/adefossez/demucs">Demucs</a> for splitting. <a href="https://alphatab.net">alphaTab</a> draws and plays the score. Some of them do not allow commercial use, so this app has to stay free.</p>
+      </section>
+    </main>
+    <div class="ticker" aria-hidden="true"><p></p></div>
+  </div>
+</div>
+<script src="vendor/alphatab/alphaTab.min.js"></script>
+<script type="module" src="js/home.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
