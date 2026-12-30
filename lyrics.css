@@ -1,0 +1,19 @@
+/* The lyrics strip above the score. Colours and keys come from theme.css. */
+#lyrics { padding: 12px 14px; margin-bottom: 16px; font-size: 0.92rem; }
+#lyrics .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+#lyrics h3 { font-size: 1.2rem; }
+#ears-label { font-weight: 600; }
+#ears { padding: 6px 8px; border: var(--rule); border-radius: 8px; background: var(--white); }
+#lyrics-info { flex: 1 1 14em; margin: 0; }
+#lyrics-bar { flex-basis: 100%; margin: 0; }
+#lyrics-lines { position: relative; max-height: 12.5rem; margin-top: 12px; padding: 10px 14px; overflow-y: auto; border: var(--rule); border-radius: 8px;
+  background: repeating-linear-gradient(transparent 0 38.5px, #cfdcf5 38.5px 40px) local 0 10px, var(--paper); }
+#lyrics-lines button { display: block; width: 100%; min-height: 40px; padding: 0 4px; border: 0; background: none; font: 700 1.15rem/40px var(--sans); text-align: left; cursor: pointer; }
+#lyrics-lines button:hover { text-decoration: underline; text-decoration-color: var(--cobalt); text-decoration-thickness: 2px; }
+#lyrics-lines button:focus-visible { outline-offset: -3px; }
+#lyrics-lines button.now { color: var(--cobalt); }
+#lyrics-lines span { padding: 3px 2px; border-radius: 4px; }
+#lyrics-lines span.now { background: var(--lime); color: var(--ink); }
+#lyrics-lines input { display: block; width: 100%; height: 40px; padding: 0 4px; border: 0; background: none; font-weight: 600; }
+.chords-view #lyrics-lines { display: none; } /* the words are on the page itself there */
+@media print { #lyrics { display: none; } }

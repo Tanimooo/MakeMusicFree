@@ -16,6 +16,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
 - `js/simplify.js`: hides notes the detection was unsure about, only when the sheet is drawn or exported
 - `js/mixer.js`, `mixer.css`: plays the recording and its separated stem in step with the score
+- `js/lyrics-view.js`, `lyrics.css`: the lyrics strip; `js/lyrics.js`: the words on a sheet; `js/lyrics-worker.js`, `js/listen.js`, `js/whisper.js`: hearing them, only when asked
 - `js/musicxml.js`, `js/export.js`: exports
 - `test/`: run with `npm test`; checks that MusicXML, MIDI and Guitar Pro hold the same notes as the sheet
 - `models/`: the detection models; `tools/export_models.py` rebuilds piano and drums
@@ -25,6 +26,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 `{ instrument, title, tempo, perBar, bars, key, capo, tuning, triplets, chords: [{t, name}], voices: [[{t, d, n}]] }`
 
 Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
+
+`lyrics` is `[{ words: [{ t, d, text }] }]`, one entry per sung line. Its ticks are not snapped to the grid and can be negative. It is missing until someone looks for lyrics, and `[]` when nothing was sung.
 
 `t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. Piano has two voices, right hand then left.
 
@@ -38,5 +41,6 @@ This app must stay free of charge: the drum model is non-commercial.
 | [Beat This!](https://github.com/CPJKU/beat_this) (`models/beats.onnx`, from [beat_this_cpp](https://github.com/mosynthkey/beat_this_cpp)) | MIT |
 | [ADTOF](https://github.com/MZehren/ADTOF) (`models/drums.onnx`, converted from [ADTOF-pytorch](https://github.com/xavriley/ADTOF-pytorch)) | CC BY-NC-SA 4.0 |
 | [Demucs](https://github.com/adefossez/demucs) htdemucs_6s, downloaded from [Hugging Face](https://huggingface.co/StemSplitio/htdemucs-6s-onnx) when needed | code MIT, weights probably non-commercial |
+| [Whisper](https://github.com/openai/whisper) base or small, downloaded from [Hugging Face](https://huggingface.co/onnx-community/whisper-base_timestamped) when lyrics are asked for (`models/whisper-words.json` is its word list) | MIT |
 | [alphaTab](https://alphatab.net) | MPL 2.0 |
 | [ONNX Runtime](https://onnxruntime.ai) | MIT |

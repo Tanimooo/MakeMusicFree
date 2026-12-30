@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="mixer.css">
+<link rel="stylesheet" href="lyrics.css">
 </head>
 <body>
 <svg hidden>
@@ -163,6 +164,16 @@
         <span id="simplify-info" class="mono"></span>
         <p id="mixer-info"></p>
       </div>
+      <div id="lyrics" class="frame" role="group" aria-labelledby="lyrics-name">
+        <div class="top">
+          <h3 id="lyrics-name">Lyrics</h3>
+          <button id="find-lyrics" type="button" class="key">Find the lyrics</button>
+          <label id="ears-label">Ears <select id="ears"><option value="quick">Quick (77 MB, first time only)</option><option value="careful">Careful (250 MB, first time only)</option></select></label>
+          <p id="lyrics-info" role="status"></p>
+          <progress id="lyrics-bar" max="1" aria-label="Finding the lyrics" hidden></progress>
+        </div>
+        <div id="lyrics-lines" hidden></div>
+      </div>
       <div id="paper" class="frame"><div id="score"></div><div id="selected" hidden></div><div id="selected-note" hidden></div></div>
     </section>
 
@@ -184,7 +195,7 @@
 
     <section id="accuracy">
       <h2>How right is it?</h2>
-      <p>Think of it as a mate who worked the song out by ear in one go. Chords, drums and solo piano come out best. Guitar buried in a busy mix is the hardest, so expect some wrong or missing notes. The fingering is one playable way to do it, maybe not how the guitarist did.</p>
+      <p>Think of it as a mate who worked the song out by ear in one go. Chords, drums and solo piano come out best. Lyrics are close but mishear a word here and there. Guitar buried in a busy mix is the hardest, so expect some wrong or missing notes. The fingering is one playable way to do it, maybe not how the guitarist did.</p>
     </section>
 
     <section id="credits">
@@ -196,6 +207,7 @@
         <div><dt><a href="https://github.com/MZehren/ADTOF">ADTOF</a></dt><dd>drums</dd></div>
         <div><dt><a href="https://github.com/CPJKU/beat_this">Beat This!</a></dt><dd>beats</dd></div>
         <div><dt><a href="https://github.com/adefossez/demucs">Demucs</a></dt><dd>splitting the band</dd></div>
+        <div><dt><a href="https://github.com/openai/whisper">Whisper</a></dt><dd>lyrics</dd></div>
         <div><dt><a href="https://alphatab.net">alphaTab</a></dt><dd>drawing and playing the score</dd></div>
       </dl>
     </section>
