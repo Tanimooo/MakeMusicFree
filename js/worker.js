@@ -9,7 +9,7 @@ const here = new URL('../', import.meta.url).href;
 const MODELS = {
   beats: { url: here + 'models/beats.onnx', mb: 83 },
   pitch: { url: here + 'models/pitch.onnx', mb: 0.3 },
-  piano: { url: here + 'models/piano.onnx', mb: 30 },
+  piano: { url: here + 'models/piano.onnx', mb: 30, gpu: true, check: true },
   'piano-heads': { url: here + 'models/piano-heads.onnx', mb: 2 },
   drums: { url: here + 'models/drums.onnx', mb: 1 },
   // the steps are ours (see tools/slim_splitter.py), the weights are read from the published file
@@ -26,17 +26,18 @@ const say = (stage, value) => postMessage({ type: 'progress', step, stage, value
 const report = (now, stage, value) => { step = now; say(stage, value); };
 
 const sessions = {};
-let gpuWorks = true, warm = false;
+let gpuWorks = true;
+const warm = new Set();
 async function graphicsCard() {
   const card = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
   return card && !(card.info?.isFallbackAdapter ?? card.isFallbackAdapter); // a pretend one is slower than the processor
 }
 
-async function session(name) {
+async function session(name, allowGpu = true) {
   const m = MODELS[name], data = await fetchModel(m, say);
   const options = m.weights ? { externalData: [{ path: 'weights', data: await fetchModel(m.weights, say) }] } : {};
   say('Starting up', null);
-  if (m.gpu && gpuWorks && (await graphicsCard())) {
+  if (m.gpu && allowGpu && gpuWorks && (await graphicsCard())) {
     try {
       const gpu = await import('../vendor/ort/ort.webgpu.min.mjs');
       gpu.env.wasm.wasmPaths = here + 'vendor/ort/';
@@ -51,24 +52,41 @@ async function session(name) {
 
 /** From the graphics card to the processor. False if it was on the processor already. */
 async function toProcessor(name) {
-  const { lib, s } = await sessions[name];
-  if (lib === ort) return false;
+  const now = await sessions[name];
+  if (!now) return true; // on its way there
+  if (now.lib === ort) return false;
   gpuWorks = false;
   sessions[name] = null;
-  s.release().catch(() => {});
+  now.s.release().catch(() => {});
   return true;
 }
 
+const inputs = (lib, feeds) => Object.fromEntries(Object.entries(feeds).map(([k, [data, dims]]) => [k, new lib.Tensor('float32', data, dims)]));
+const close = (a, b) => {
+  let off = 0, level = 0;
+  for (let i = 0; i < b.length; i++) { off += (a[i] - b[i]) ** 2; level += b[i] ** 2; }
+  return off <= 1e-3 * level; // about 3%; also false when a value is not a number
+};
+
 async function run(name, feeds) {
-  const { lib, s } = await (sessions[name] ??= session(name)), input = {}, plain = {};
-  for (const [k, [data, dims]] of Object.entries(feeds)) input[k] = new lib.Tensor('float32', data, dims);
+  const { lib, s } = await (sessions[name] ??= session(name)), plain = {};
   const began = performance.now();
   try {
-    for (const [k, t] of Object.entries(await s.run(input))) plain[k] = t.data;
+    for (const [k, t] of Object.entries(await s.run(inputs(lib, feeds)))) plain[k] = t.data;
     // the first run also prepares the card; after that, a slow card is worse than the processor
     const took = (performance.now() - began) / 1000;
-    if (lib !== ort && took > (warm ? 10 : 60)) await toProcessor(name);
-    else if (lib !== ort) warm = true;
+    if (lib === ort) return plain;
+    if (took > (warm.has(name) ? 10 : 60)) await toProcessor(name);
+    else if (MODELS[name].check && !warm.has(name)) { // compare the first results with the processor's
+      const { s: careful } = await session(name, false), right = await careful.run(inputs(ort, feeds));
+      if (Object.keys(plain).every((k) => close(plain[k], right[k].data))) await careful.release();
+      else {
+        await toProcessor(name);
+        sessions[name] = { lib: ort, s: careful };
+        for (const k of Object.keys(plain)) plain[k] = right[k].data;
+      }
+    }
+    warm.add(name);
   } catch (e) {
     if (!(await toProcessor(name))) throw e;
     console.warn('The graphics card gave up, so the processor takes over', e);
