@@ -20,7 +20,9 @@ let playing = false, follow = false, typed = null, holding = false, stale = fals
 if ('serviceWorker' in navigator && !window.crossOriginIsolated && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js').then(async () => {
     await navigator.serviceWorker.ready;
-    if (!sessionStorage.getItem('reloaded') && !song && !sheet) { sessionStorage.setItem('reloaded', '1'); location.reload(); }
+    // a forced refresh (Ctrl+Shift+R) skips the service worker, so this can be needed again later in the same tab
+    const last = +sessionStorage.getItem('reloaded');
+    if (Date.now() - last > 10000 && !song && !sheet) { sessionStorage.setItem('reloaded', Date.now()); location.reload(); }
   }).catch(() => {});
 }
 
@@ -96,6 +98,7 @@ $('form').addEventListener('submit', (e) => {
   $('stage').textContent = 'Starting up';
   showStep(data.get('full') ? 1 : 2, { instrument: data.get('instrument'), split: !!data.get('full') });
   $('bar').removeAttribute('value');
+  if (!window.crossOriginIsolated) showError('Your browser is only letting this page use one processor core, so this will be very slow. Cancel, refresh the page with F5 and try again.');
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   worker.onerror = () => { finish(); showError('Something went wrong while starting. Try the latest Chrome, Edge or Firefox.'); };
   worker.onmessage = ({ data: m }) => {
