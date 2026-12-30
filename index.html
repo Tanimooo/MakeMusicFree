@@ -10,7 +10,9 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="mixer.css">
+<link rel="stylesheet" href="lyrics.css">
 <link rel="stylesheet" href="chords.css">
+<link rel="stylesheet" href="songfile.css">
 </head>
 <body>
 <svg hidden>
@@ -100,6 +102,7 @@
             </fieldset>
             <div class="go">
               <button id="go" class="key primary" disabled>Write it out</button>
+              <button id="open-saved" type="button" class="key">Open a saved song</button>
               <button id="reopen" type="button" class="plain" hidden></button>
             </div>
           </form>
@@ -130,7 +133,15 @@
           <button id="edit" type="button" aria-pressed="false">Edit</button>
           <button id="undo" type="button" disabled>Undo</button>
           <button id="redo" type="button" disabled>Redo</button>
-          <details id="export">
+          <details id="save" class="drop-menu">
+            <summary>Save song</summary>
+            <div>
+              <button type="button" data-save="file">Download it</button>
+              <button type="button" data-save="copy">Copy it as text</button>
+              <p>Every note, chord and edit. Open it again any time and skip the wait.</p>
+            </div>
+          </details>
+          <details id="export" class="drop-menu">
             <summary>Export</summary>
             <div>
               <button type="button" data-export="pdf">PDF</button>
@@ -163,6 +174,18 @@
         <label class="simplifier"><span>Simplifier</span> <input id="simplify" type="range" min="0" max="100" step="5" value="0" aria-describedby="simplify-info"></label>
         <span id="simplify-info" class="mono"></span>
         <p id="mixer-info"></p>
+        <div id="add-song" hidden><button type="button" class="key">Add the MP3 back</button><input type="file" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg" hidden></div>
+      </div>
+      <div id="lyrics" class="frame" role="group" aria-labelledby="lyrics-name">
+        <div class="top">
+          <h3 id="lyrics-name">Lyrics</h3>
+          <button id="find-lyrics" type="button" class="key">Find the lyrics</button>
+          <label id="ears-label">Ears <select id="ears"><option value="quick">Quick (77 MB, first time only)</option><option value="careful">Careful (250 MB, first time only)</option></select></label>
+          <p id="lyrics-info" role="status"></p>
+          <progress id="lyrics-bar" max="1" aria-label="Finding the lyrics" hidden></progress>
+        </div>
+        <div id="lyrics-lines" hidden></div>
+        <p id="singing" aria-hidden="true" hidden></p>
       </div>
       <div id="paper" class="frame"><div id="chart" hidden></div><div id="score"></div><div id="selected" hidden></div><div id="selected-note" hidden></div></div>
     </section>
@@ -178,14 +201,14 @@
         <li><h3>Writes it out</h3><p>Play along, tweak the tempo, fix wrong notes, then export it.</p></li>
       </ol>
       <div class="asides">
-        <p class="frame"><strong>The first go is slow.</strong> Your browser has to download the listeners, up to <span class="mono">220 MB</span>. They stay on your computer after that, and a full song usually takes a few minutes.</p>
+        <p class="frame"><strong>The first go is slow.</strong> Your browser has to download the listeners, up to <span class="mono">220 MB</span>. They stay on your computer after that, and a full song usually takes a few minutes. Save the song when it's done and it opens straight away next time.</p>
         <p class="frame"><strong>YouTube links don't work here.</strong> YouTube's terms don't allow pulling the audio out, so bring a file you already have.</p>
       </div>
     </section>
 
     <section id="accuracy">
       <h2>How right is it?</h2>
-      <p>Think of it as a mate who worked the song out by ear in one go. Chords, drums and solo piano come out best. Guitar buried in a busy mix is the hardest, so expect some wrong or missing notes. The fingering is one playable way to do it, maybe not how the guitarist did.</p>
+      <p>Think of it as a mate who worked the song out by ear in one go. Chords, drums and solo piano come out best. Lyrics are close but mishear a word here and there. Guitar buried in a busy mix is the hardest, so expect some wrong or missing notes. The fingering is one playable way to do it, maybe not how the guitarist did.</p>
     </section>
 
     <section id="credits">
@@ -197,6 +220,7 @@
         <div><dt><a href="https://github.com/MZehren/ADTOF">ADTOF</a></dt><dd>drums</dd></div>
         <div><dt><a href="https://github.com/CPJKU/beat_this">Beat This!</a></dt><dd>beats</dd></div>
         <div><dt><a href="https://github.com/adefossez/demucs">Demucs</a></dt><dd>splitting the band</dd></div>
+        <div><dt><a href="https://github.com/openai/whisper">Whisper</a></dt><dd>lyrics</dd></div>
         <div><dt><a href="https://alphatab.net">alphaTab</a></dt><dd>drawing and playing the score</dd></div>
       </dl>
     </section>
@@ -207,6 +231,19 @@
     <a class="key" href="https://github.com/Tanimooo/MakeMusicFree">Poke around the code</a>
   </footer>
 </div>
+<dialog id="saved-song" aria-labelledby="saved-song-title">
+  <form method="dialog">
+    <div class="book-head"><h2 id="saved-song-title">Open a saved song</h2><button class="key" value="close">Close</button></div>
+    <label for="saved-text">Paste the text you copied, or pick the file you downloaded.</label>
+    <textarea id="saved-text" spellcheck="false" autocomplete="off" placeholder="# Song title"></textarea>
+    <p id="saved-error" role="alert" hidden></p>
+    <p id="saved-warning" hidden></p>
+    <div class="book-foot">
+      <button id="saved-pick" type="button" class="key">Pick a file</button><input id="saved-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden>
+      <button id="saved-open" type="button" class="key primary">Open it</button>
+    </div>
+  </form>
+</dialog>
 <script src="vendor/alphatab/alphaTab.min.js"></script>
 <script type="module" src="js/home.js"></script>
 <script type="module" src="js/app.js"></script>

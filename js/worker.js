@@ -2,6 +2,8 @@
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 import { transcribe } from './transcribe.js';
 import { separate } from './separate.js';
+import { fetchModel } from './models.js';
+import { toVoice } from './listen.js';
 
 const here = new URL('../', import.meta.url).href;
 const MODELS = {
@@ -23,30 +25,9 @@ let step = 1;
 const say = (stage, value) => postMessage({ type: 'progress', step, stage, value });
 const report = (now, stage, value) => { step = now; say(stage, value); };
 
-/** Downloads once, then reads from the browser's cache. */
-async function fetchModel({ url, mb }) {
-  let cache = null;
-  try { cache = await caches.open('models-v1'); } catch { /* private window */ }
-  const hit = await cache?.match(url);
-  if (hit) return new Uint8Array(await hit.arrayBuffer());
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Could not download a model (${res.status}). Check your connection and try again.`);
-  const size = +res.headers.get('content-length') || mb * 1e6, parts = [];
-  let got = 0;
-  for (const reader = res.body.getReader(); ;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value); got += value.length;
-    if (mb > 5) say(`Downloading a model (${mb} MB, first time only)`, Math.min(1, got / size));
-  }
-  const data = new Uint8Array(await new Blob(parts).arrayBuffer());
-  try { await cache?.put(url, new Response(data)); } catch { /* storage full: just download again next time */ }
-  return data;
-}
-
 const sessions = {};
 async function session(name) {
-  const m = MODELS[name], data = await fetchModel(m);
+  const m = MODELS[name], data = await fetchModel(m, say);
   say('Starting up', null);
   return ort.InferenceSession.create(data, { executionProviders: ['wasm'], ...m.options });
 }
@@ -65,23 +46,26 @@ async function free(name) {
 
 onmessage = async ({ data: { mix, instrument, full } }) => {
   try {
-    let stem = null, harmony = null;
+    let stem = null, harmony = null, voice = null; // voice is for the lyrics, if someone asks for them later
     step = full ? 1 : 2;
     if (full) {
       const groups = [[instrument]];
       if (instrument !== 'drums') groups.push(['bass', 'other', 'guitar', 'piano']);
+      const wanted = [...groups, { names: ['vocals'], mono: true }];
       let first = null; // the time left is measured from the first finished piece, not from the download
-      [stem, harmony = null] = await separate(mix, groups, run, (p) => {
+      const split = await separate(mix, wanted, run, (p) => {
         first ??= { at: performance.now(), p };
         const left = p > first.p ? ((performance.now() - first.at) / 1000) * ((1 - p) / (p - first.p)) : null;
         report(1, `Splitting the song into instruments${left ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
       });
       await free('splitter');
+      voice = toVoice(split.pop());
+      [stem, harmony = null] = split;
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
     const result = await transcribe({ mix, stem, harmony, instrument, windows }, run, report);
     // the stem goes along so the page can play it on its own
-    postMessage({ type: 'done', result, stem }, stem ? stem.map((c) => c.buffer) : []);
+    postMessage({ type: 'done', result, stem, voice }, [...(stem ?? []), ...(voice ? [voice] : [])].map((c) => c.buffer));
   } catch (e) {
     console.error(e);
     postMessage({ type: 'error', message: e?.message ?? String(e) });

@@ -1,5 +1,6 @@
 // Editing: pure functions that change a sheet, and the panel that calls them.
 import { BEAT, TUNINGS, pitchName, stepAt } from './score.js';
+import { closeGap, openGap } from './lyrics.js';
 
 // ------------------------------------------------------------------ changes to a sheet
 
@@ -75,6 +76,7 @@ export function insertBar(sheet, bar) {
     else if (e.t + e.d > at) e.d = at - e.t;
   }
   for (const c of sheet.chords) if (c.t >= at) c.t += len;
+  openGap(sheet, at, len);
   sheet.triplets = sheet.triplets.map((b) => (b >= bar * sheet.perBar ? b + sheet.perBar : b));
   sheet.sync?.splice(bar * sheet.perBar, 0, ...new Array(sheet.perBar).fill(null)); // no such place in the recording
   sheet.bars++;
@@ -85,6 +87,7 @@ export function deleteBar(sheet, bar) {
   const len = sheet.perBar * BEAT, from = bar * len, to = from + len;
   sheet.voices = sheet.voices.map((list) => list.filter((e) => e.t < from || e.t >= to).map((e) => (
     e.t >= to ? { ...e, t: e.t - len } : { ...e, d: Math.min(e.d, from - e.t) })));
+  closeGap(sheet, from, to);
   const kept = sheet.chords.filter((c) => c.t < from || c.t >= to).map((c) => (c.t >= to ? { ...c, t: c.t - len } : c));
   const inside = sheet.chords.filter((c) => c.t >= from && c.t < to).at(-1); // still sounding after the cut
   if (inside && !kept.some((c) => c.t === from)) kept.push({ ...inside, t: from });
