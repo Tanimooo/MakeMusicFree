@@ -12,6 +12,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`: changes to a sheet, and the editing panel
 - `js/musicxml.js`, `js/export.js`: exports
+- `test/`: run with `npm test`; checks that MusicXML, MIDI and Guitar Pro hold the same notes as the sheet
 - `models/`: the detection models; `tools/export_models.py` rebuilds piano and drums
 - `vendor/`: ONNX Runtime Web, alphaTab and fonts, unchanged
 

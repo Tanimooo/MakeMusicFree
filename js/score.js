@@ -315,11 +315,24 @@ export function strums(sheet, notesFor) {
 const group = (items) => (items.length > 1 ? `(${items.join(' ')})` : items[0]);
 const clean = (s) => String(s).replace(/["\\\n]/g, "'");
 
+/** The voices to write: every note, or one held chord at a time. view: 'full' or 'chords' */
+export function shownVoices(sheet, view) {
+  if (view !== 'chords' || sheet.instrument === 'drums') return sheet.voices;
+  if (sheet.instrument === 'guitar') {
+    return [strums(sheet, (c) => c && chordFrets(c, TUNINGS[sheet.tuning])?.map((f, s) => ({ s, f })).filter((n) => n.f !== null))];
+  }
+  return [
+    strums(sheet, (c) => c && chordSteps(c.type).map((s) => ({ p: 60 + ((c.root + s) % 12) })).sort((a, b) => a.p - b.p)),
+    strums(sheet, (c) => c && [{ p: 36 + c.root }]),
+  ];
+}
+
 /** view: 'full' or 'chords' */
 export function writeSheet(sheet, view = 'full') {
   const { instrument, chords } = sheet, tune = TUNINGS[sheet.tuning];
   const head = `\\title "${clean(sheet.title)}"\n\\tempo ${sheet.tempo}\n`;
-  const time = `${sheet.key ? `\\ks ${sheet.key.signature} ` : ''}\\ts (${sheet.perBar} 4) `;
+  // notes are named with sharps below; \accidentals auto lets the key decide (Eb, not D#)
+  const time = `\\accidentals auto ${sheet.key ? `\\ks ${sheet.key.signature} ` : ''}\\ts (${sheet.perBar} 4) `;
   const names = [...new Set(chords.map((c) => c.name).filter(Boolean))];
 
   if (instrument === 'guitar') {
@@ -328,16 +341,12 @@ export function writeSheet(sheet, view = 'full') {
       const f = shape(parseChord(name));
       return `\\chord ("${clean(name)}"${f ? ` ${[...f].reverse().map((v) => v ?? 'x').join(' ')}` : ''})`;
     });
-    const events = view === 'chords'
-      ? strums(sheet, (c) => shape(c)?.map((f, s) => ({ s, f })).filter((n) => n.f !== null)) : sheet.voices[0];
+    const [events] = shownVoices(sheet, view);
     const write = (ev, tie) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}`));
     return `${head}\\track "Guitar" \\staff {score tabs} \\tuning (${[...tune.strings].reverse().map(pitchName).join(' ')}) \\capo ${sheet.capo} \\instrument acousticguitarsteel\n${defs.join('\n')}\n${time}${writeVoice(events, sheet, write, chords)}`;
   }
   if (instrument === 'piano') {
-    const voices = view === 'chords' ? [
-      strums(sheet, (c) => c && chordSteps(c.type).map((s) => ({ p: 60 + ((c.root + s) % 12) })).sort((a, b) => a.p - b.p)),
-      strums(sheet, (c) => c && [{ p: 36 + c.root }]),
-    ] : sheet.voices;
+    const voices = shownVoices(sheet, view);
     const write = (ev, tie) => group(ev.n.map((n) => pitchName(n.p) + (tie ? '{t}' : '')));
     const defs = names.map((n) => `\\chord ("${clean(n)}")`).join('\n');
     return `${head}\\track "Piano"\n${voices.map((v, i) =>
