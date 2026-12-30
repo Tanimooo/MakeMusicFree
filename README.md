@@ -12,6 +12,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `samples/`: an original riff made by `tools/make_sample.py`, and what the app heard in it
 - `js/app.js`: file choosing, progress, showing the score, undo, playback
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
+- `js/steady.js`: counts the whole song at one speed, because the beat model can change between double and half
+- `js/arrange.js`: writes a playable guitar part from the chords and the tune, for songs with little or no guitar, or when someone picks it
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
 - `js/chords.js`: naming chords, and the guitar chord library (`chordShapes`)
@@ -31,6 +33,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 `{ instrument, title, tempo, perBar, bars, key, capo, tuning, triplets, chords: [{t, name}], shapes: {name: frets}, strum, loud, voices: [[{t, d, n}]] }`
 
 Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), `recording` ({name, seconds} of the audio it came from), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
+
+`part` (guitar) is `recorded` (what the guitar plays), `tune` (an arrangement: tune over the chords) or `strum` (chords to sing over). In an arrangement `c` is how much a note matters, so the Simplifier leaves the tune and the bass for last.
 
 `lyrics` is `[{ words: [{ t, d, text }] }]`, one entry per sung line. Its ticks are not snapped to the grid and can be negative. It is missing until someone looks for lyrics, and `[]` when nothing was sung.
 
