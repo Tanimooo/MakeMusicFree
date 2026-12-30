@@ -12,9 +12,9 @@ const MODELS = {
   piano: { url: here + 'models/piano.onnx', mb: 30 },
   'piano-heads': { url: here + 'models/piano-heads.onnx', mb: 2 },
   drums: { url: here + 'models/drums.onnx', mb: 1 },
-  // optimising the splitter while loading takes over 6 GB of memory, more than a page can have
-  splitter: { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx', mb: 136,
-    options: { graphOptimizationLevel: 'disabled' } },
+  // the steps are ours (see tools/slim_splitter.py), the weights are read from the published file
+  splitter: { url: here + 'models/splitter.onnx', mb: 1, gpu: true,
+    weights: { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx', mb: 136 } },
 };
 ort.env.wasm.wasmPaths = here + 'vendor/ort/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
@@ -26,22 +26,61 @@ const say = (stage, value) => postMessage({ type: 'progress', step, stage, value
 const report = (now, stage, value) => { step = now; say(stage, value); };
 
 const sessions = {};
+let gpuWorks = true, warm = false;
+async function graphicsCard() {
+  const card = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  return card && !(card.info?.isFallbackAdapter ?? card.isFallbackAdapter); // a pretend one is slower than the processor
+}
+
 async function session(name) {
   const m = MODELS[name], data = await fetchModel(m, say);
+  const options = m.weights ? { externalData: [{ path: 'weights', data: await fetchModel(m.weights, say) }] } : {};
   say('Starting up', null);
-  return ort.InferenceSession.create(data, { executionProviders: ['wasm'], ...m.options });
+  if (m.gpu && gpuWorks && (await graphicsCard())) {
+    try {
+      const gpu = await import('../vendor/ort/ort.webgpu.min.mjs');
+      gpu.env.wasm.wasmPaths = here + 'vendor/ort/';
+      gpu.env.wasm.numThreads = 1;
+      gpu.env.webgpu.powerPreference = 'high-performance';
+      gpu.env.logLevel = 'error';
+      return { lib: gpu, s: await gpu.InferenceSession.create(data, { ...options, executionProviders: ['webgpu'] }) };
+    } catch (e) { console.warn('The graphics card cannot be used, so the processor does the work', e); }
+  }
+  return { lib: ort, s: await ort.InferenceSession.create(data, { ...options, executionProviders: ['wasm'] }) };
+}
+
+/** From the graphics card to the processor. False if it was on the processor already. */
+async function toProcessor(name) {
+  const { lib, s } = await sessions[name];
+  if (lib === ort) return false;
+  gpuWorks = false;
+  sessions[name] = null;
+  s.release().catch(() => {});
+  return true;
 }
 
 async function run(name, feeds) {
-  const s = await (sessions[name] ??= session(name)), input = {}, plain = {};
-  for (const [k, [data, dims]] of Object.entries(feeds)) input[k] = new ort.Tensor('float32', data, dims);
-  for (const [k, t] of Object.entries(await s.run(input))) plain[k] = t.data;
+  const { lib, s } = await (sessions[name] ??= session(name)), input = {}, plain = {};
+  for (const [k, [data, dims]] of Object.entries(feeds)) input[k] = new lib.Tensor('float32', data, dims);
+  const began = performance.now();
+  try {
+    for (const [k, t] of Object.entries(await s.run(input))) plain[k] = t.data;
+    // the first run also prepares the card; after that, a slow card is worse than the processor
+    const took = (performance.now() - began) / 1000;
+    if (lib !== ort && took > (warm ? 10 : 60)) await toProcessor(name);
+    else if (lib !== ort) warm = true;
+  } catch (e) {
+    if (!(await toProcessor(name))) throw e;
+    console.warn('The graphics card gave up, so the processor takes over', e);
+    return run(name, feeds);
+  }
   return plain;
 }
+const engine = async (name) => ((await sessions[name])?.lib === ort ? 'processor' : 'graphics card');
 async function free(name) {
   const s = await sessions[name];
   delete sessions[name];
-  await s?.release();
+  await s?.s.release();
 }
 
 onmessage = async ({ data: { mix, instrument, full } }) => {
@@ -53,15 +92,16 @@ onmessage = async ({ data: { mix, instrument, full } }) => {
       if (instrument !== 'drums') groups.push(['bass', 'other', 'guitar', 'piano']);
       const wanted = [...groups, { names: ['vocals'], mono: true }];
       let first = null; // the time left is measured from the first finished piece, not from the download
-      const split = await separate(mix, wanted, run, (p) => {
+      const split = await separate(mix, wanted, run, async (p) => {
+        const using = await engine('splitter');
         first ??= { at: performance.now(), p };
         const left = p > first.p ? ((performance.now() - first.at) / 1000) * ((1 - p) / (p - first.p)) : null;
-        report(1, `Splitting the song into instruments${left ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
-      });
+        report(1, `Splitting the song into instruments, using your ${using}${left ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
+      }, () => toProcessor('splitter'));
       await free('splitter');
       const sung = split.pop();
-      if (instrument === 'guitar') [vocals] = sung; // the tune of a guitar arrangement
       voice = toVoice(sung);
+      if (instrument === 'guitar') [vocals] = sung; // the tune of a guitar arrangement
       [stem, harmony = null] = split;
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
