@@ -46,7 +46,7 @@ async function free(name) {
 
 onmessage = async ({ data: { mix, instrument, full } }) => {
   try {
-    let stem = null, harmony = null, voice = null; // voice is for the lyrics, if someone asks for them later
+    let stem = null, harmony = null, vocals = null, voice = null; // voice is for the lyrics, if someone asks for them later
     step = full ? 1 : 2;
     if (full) {
       const groups = [[instrument]];
@@ -59,11 +59,13 @@ onmessage = async ({ data: { mix, instrument, full } }) => {
         report(1, `Splitting the song into instruments${left ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
       });
       await free('splitter');
-      voice = toVoice(split.pop());
+      const sung = split.pop();
+      if (instrument === 'guitar') [vocals] = sung; // the tune of a guitar arrangement
+      voice = toVoice(sung);
       [stem, harmony = null] = split;
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
-    const result = await transcribe({ mix, stem, harmony, instrument, windows }, run, report);
+    const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows }, run, report);
     // the stem goes along so the page can play it on its own
     postMessage({ type: 'done', result, stem, voice }, [...(stem ?? []), ...(voice ? [voice] : [])].map((c) => c.buffer));
   } catch (e) {
