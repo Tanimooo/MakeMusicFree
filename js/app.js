@@ -1,5 +1,5 @@
 import { makeSheet, writeSheet, BEAT, TUNINGS } from './score.js';
-import { showPanel, setNotes, eventAt } from './editor.js';
+import { boxes, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
 import { toMusicXml } from './musicxml.js';
 import { showStep } from './steps.js';
 import { drawPages, save, toPdf, toPhotos } from './export.js';
@@ -9,6 +9,7 @@ const RATE = 44100, VENDOR = new URL('../vendor/alphatab/', import.meta.url).hre
 let song = null, worker = null, api = null;
 let result = null; // what was heard; null when an earlier sheet was reopened
 let sheet = null, undo = [], redo = [], selected = null, edited = false;
+let playing = false, follow = false, typed = null, holding = false, stale = false;
 
 // Multi-core processing needs a service worker on GitHub Pages; the page reloads once to pick it up.
 if ('serviceWorker' in navigator && !window.crossOriginIsolated && window.isSecureContext) {
@@ -139,9 +140,17 @@ function draw() {
   $('redo').disabled = !redo.length;
   if (!api) createApi();
   $('selected').hidden = true;
-  api.tex(writeSheet(sheet, $('view').value));
+  try {
+    // keeping the old drawing in place until the new one is ready stops the page from jumping
+    api.renderScore(alphaTab.importer.ScoreLoader.loadAlphaTex(writeSheet(sheet, $('view').value), api.settings), [0], { reuseViewport: true });
+  } catch (err) { drawingFailed(err); }
   refreshPanel();
   try { localStorage.setItem('sheet', JSON.stringify(sheet)); } catch { /* storage off or full */ }
+}
+
+function drawingFailed(err) {
+  console.error(err);
+  showError('The score could not be drawn. Undo the last change and try again.');
 }
 
 function createApi() {
@@ -151,31 +160,36 @@ function createApi() {
     display: { scale: 0.95, resources: { staffLineColor: '#18181b', barSeparatorColor: '#18181b', barNumberColor: '#18181b', mainGlyphColor: '#18181b', scoreInfoColor: '#18181b' } },
   });
   api.playerReady.on(() => { $('play').disabled = false; });
-  api.playerStateChanged.on((e) => { $('play').textContent = e.state === 1 ? 'Pause' : 'Play'; });
-  api.error.on((e) => { console.error(e); showError('The score could not be drawn. Undo the last change and try again.'); });
-  api.beatMouseDown.on((beat) => {
-    if (!editing()) return;
-    selected = { voice: sheet.voices[beat.voice.bar.staff.index] ? beat.voice.bar.staff.index : 0, t: tickOf(beat), rest: lengthOf(beat) };
-    refreshPanel(); mark();
+  api.playerStateChanged.on((e) => {
+    playing = e.state === 1;
+    $('play').textContent = playing ? 'Pause' : 'Play';
+    document.body.classList.toggle('playing', playing);
   });
+  api.error.on(drawingFailed);
   api.postRenderFinished.on(mark);
   window.api = api;
 }
 
-// alphaTab counts 960 ticks to a beat
-const tickOf = (beat) => beat.voice.bar.index * sheet.perBar * BEAT + Math.round(beat.playbackStart / 80);
-const lengthOf = (beat) => Math.round(beat.playbackDuration / 80);
-const beatsOf = (voice) => api.score.tracks[0].staves[voice].bars.flatMap((b) => b.voices[0].beats);
+const beatsOf = (voice) => api.score.tracks[0].staves[voice]?.bars.flatMap((b) => b.voices[0].beats) ?? [];
+const indexOf = (list, t) => list.findLastIndex((b) => tickOf(sheet, b) <= t);
 
-/** Put the highlight over the selected place. */
+/** Put the highlight over the selected place, and over the one note or string in it. */
 function mark() {
-  const beat = editing() && selected && api.score && beatsOf(selected.voice).findLast((b) => tickOf(b) <= selected.t);
-  const all = beat && api.boundsLookup?.findBeats(beat), box = $('selected');
-  box.hidden = !all?.length;
-  if (box.hidden) return;
-  const x = all[0].visualBounds, bars = all.map((b) => b.barBounds.visualBounds);
-  const top = Math.min(...bars.map((b) => b.y)), bottom = Math.max(...bars.map((b) => b.y + b.h));
-  Object.assign(box.style, { left: `${x.x - 4}px`, top: `${top - 4}px`, width: `${x.w + 8}px`, height: `${bottom - top + 8}px` });
+  const list = editing() && selected && api.score ? beatsOf(selected.voice) : [];
+  const all = list.length ? api.boundsLookup?.findBeats(list[indexOf(list, selected.t)]) : null;
+  $('selected').hidden = $('selected-note').hidden = !all?.length;
+  if (!all?.length) return;
+  const { place, note } = boxes(sheet, selected, all);
+  const put = (el, b, by) => Object.assign(el.style, { left: `${b.x - by}px`, top: `${b.y - by}px`, width: `${b.w + 2 * by}px`, height: `${b.h + 2 * by}px` });
+  put($('selected'), place, 4);
+  $('selected-note').hidden = !note;
+  if (note) put($('selected-note'), note, 2);
+  if (!follow) return;
+  follow = false;
+  const box = $('selected').getBoundingClientRect(), tools = document.querySelector('.tools');
+  const top = getComputedStyle(tools).position === 'sticky' ? tools.offsetHeight + 24 : 16;
+  const bottom = getComputedStyle($('editor')).position === 'fixed' ? $('editor').offsetHeight + 16 : 16;
+  if (box.top < top || box.bottom > innerHeight - bottom) scrollBy({ top: box.top - Math.max(top, (innerHeight - bottom - box.height) / 2) });
 }
 
 // ------------------------------------------------------------------ editing
@@ -186,6 +200,9 @@ function setEditing(on) {
   $('edit').textContent = on ? 'Done' : 'Edit';
   $('editor').hidden = !on;
   document.body.classList.toggle('editing', on);
+  if (!api) return;
+  api.settings.player.enableUserInteraction = !on; // clicks select notes while editing, and move the playhead otherwise
+  api.updateSettings();
 }
 $('edit').addEventListener('click', () => {
   setEditing(!editing());
@@ -195,25 +212,60 @@ $('edit').addEventListener('click', () => {
 
 function refreshPanel() {
   if (!editing()) return;
-  const keep = document.activeElement?.dataset?.keep;
-  showPanel($('editor'), sheet, selected, { change, move });
-  if (keep) $('editor').querySelector(`[data-keep="${keep}"]`)?.focus();
+  if (holding) { stale = true; return; }
+  const keep = document.activeElement?.dataset?.keep, was = $('paper').getBoundingClientRect().top;
+  if (selected) {
+    const list = beatsOf(selected.voice), before = list[indexOf(list, selected.t) - 1];
+    selected.from = before ? tickOf(sheet, before) : -1;
+  }
+  showPanel($('editor'), sheet, selected, { change, move, pick: (line) => select({ ...selected, line }) });
+  if (keep) $('editor').querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
+  // a taller or shorter panel would push the score away from under the mouse
+  scrollBy({ top: $('paper').getBoundingClientRect().top - was, behavior: 'instant' });
 }
 
-function change(fn) {
+// A click on a button first commits the box being typed in. Rebuilding the panel then would remove the button mid-click.
+$('editor').addEventListener('pointerdown', () => { holding = true; });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(() => {
+  holding = false;
+  if (stale) { stale = false; refreshPanel(); }
+}));
+
+/** Let the player sound the selected notes. */
+function hear() {
+  if (!$('hear').checked || playing || !selected || !api.isReadyForPlayback) return;
+  const list = beatsOf(selected.voice), beat = list[indexOf(list, selected.t)];
+  if (beat && !beat.isRest) api.playBeat(beat);
+}
+
+function select(next) {
+  selected = next; typed = null; follow = true;
+  refreshPanel(); mark(); hear();
+}
+
+/** line: the string or pitch to select afterwards. again: part of the same edit as the last one, for undo. */
+function change(fn, line, again = false) {
   const before = JSON.stringify(sheet), t = fn(sheet);
   if (JSON.stringify(sheet) === before) return refreshPanel();
-  undo.push(before); redo = []; edited = true;
+  if (!again) undo.push(before);
+  redo = []; edited = true; typed = null; showError();
   if (undo.length > 200) undo.shift();
-  if (typeof t === 'number') selected = { ...selected, t };
+  if (selected) {
+    if (typeof t === 'number') selected.t = t;
+    selected.line = pickLine(sheet, selected, line === undefined ? selected.line : line);
+    selected.rest = BEAT;
+  }
   $('note').textContent = '';
-  draw();
+  draw(); hear();
 }
 
 function step(from, to) {
   if (!from.length) return;
   to.push(JSON.stringify(sheet));
   sheet = JSON.parse(from.pop());
+  typed = null; showError();
+  if (selected && selected.t >= sheet.bars * sheet.perBar * BEAT) selected = null;
+  if (selected) selected.line = pickLine(sheet, selected, selected.line);
   $('note').textContent = '';
   if (result) { $('tuning').value = sheet.tuning; if ($('capo').value !== 'auto') $('capo').value = sheet.capo; }
   draw();
@@ -222,11 +274,19 @@ $('undo').addEventListener('click', () => step(undo, redo));
 $('redo').addEventListener('click', () => step(redo, undo));
 
 function move(dir) {
-  const list = beatsOf(selected.voice), i = list.findLastIndex((b) => tickOf(b) <= selected.t), next = list[i + dir];
+  const list = beatsOf(selected.voice), next = list[indexOf(list, selected.t) + dir];
   if (!next) return;
-  selected = { ...selected, t: tickOf(next), rest: lengthOf(next) };
-  refreshPanel(); mark();
+  const place = placeOf(sheet, next);
+  select({ ...place, line: pickLine(sheet, place, selected.line) });
 }
+
+// The place is looked up on the way down, because letting go of a text box can redraw the score before the click arrives.
+let pressed = null;
+$('score').addEventListener('pointerdown', (e) => {
+  const at = $('score').getBoundingClientRect();
+  pressed = editing() && api.boundsLookup ? hit(sheet, api.boundsLookup, e.clientX - at.left, e.clientY - at.top) : null;
+}, true);
+$('score').addEventListener('click', () => { if (pressed) select(pressed); pressed = null; });
 
 addEventListener('keydown', (e) => {
   if ($('result').hidden) return;
@@ -236,10 +296,17 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     if (key === 'y' || e.shiftKey) step(redo, undo); else step(undo, redo);
   } else if (editing() && selected && !typing) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'ArrowLeft') move(-1);
     else if (e.key === 'ArrowRight') move(1);
-    else if (e.key === 'Delete' || e.key === 'Backspace') change((s) => { const ev = eventAt(s, selected.voice, selected.t); if (ev) setNotes(s, selected.voice, ev.t, []); });
-    else return;
+    else if (e.key === 'Escape') select(null);
+    else {
+      const recent = typed && Date.now() - typed.at < 1200 ? typed.fret : null;
+      const act = keyAction(sheet, selected, { key: e.key, shift: e.shiftKey, typed: recent });
+      if (!act) return;
+      if (act.edit) change(act.edit, act.line, act.again); else select({ ...selected, line: act.line });
+      if (act.typed != null) typed = { fret: act.typed, at: Date.now() };
+    }
     e.preventDefault();
   }
 });
@@ -259,7 +326,10 @@ for (const id of ['detail', 'tuning', 'capo']) $(id).addEventListener('change', 
 
 // ------------------------------------------------------------------ playing and exporting
 
-$('play').addEventListener('click', () => api.playPause());
+$('play').addEventListener('click', () => {
+  if (!playing && editing() && selected) api.tickPosition = selected.t * 80;
+  api.playPause();
+});
 $('speed').addEventListener('change', () => { api.playbackSpeed = +$('speed').value; });
 document.addEventListener('click', (e) => { if (!e.target.closest('#export')) $('export').open = false; });
 
@@ -267,10 +337,11 @@ $('export').addEventListener('click', async (e) => {
   const kind = e.target.dataset.export;
   if (!kind) return;
   $('export').open = false;
+  $('note').textContent = '';
   const name = sheet.title || 'Untitled';
   try {
     if (kind === 'print') api.print();
-    else if (kind === 'musicxml') save(new Blob([toMusicXml(sheet)], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`);
+    else if (kind === 'musicxml') save(new Blob([toMusicXml(sheet, $('view').value)], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`);
     else if (kind === 'gp') save(new Blob([new alphaTab.exporter.Gp7Exporter().export(api.score, api.settings)]), `${name}.gp`);
     else if (kind === 'midi') {
       const midi = new alphaTab.midi.MidiFile();
@@ -278,7 +349,7 @@ $('export').addEventListener('click', async (e) => {
       save(new Blob([midi.toBinary()], { type: 'audio/midi' }), `${name}.mid`);
     } else {
       $('note').textContent = 'Drawing the pages';
-      const pages = await drawPages(api.score, `${VENDOR}font/`);
+      const pages = await drawPages(api.score, api.settings);
       if (kind === 'pdf') save(await toPdf(pages, name), `${name}.pdf`);
       else { const { file, ext } = await toPhotos(pages, name); save(file, `${name}.${ext}`); }
       $('note').textContent = kind === 'photo' && pages.length > 1 ? `Saved ${pages.length} photos, one per page, in a zip file.` : '';

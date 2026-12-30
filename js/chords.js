@@ -10,7 +10,7 @@ export function spell({ root, type }, sig) {
 const SCALE = [0, 2, 4, 5, 7, 9, 11];
 const TYPES = { '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], sus4: [0, 5, 7] };
 // plain chords win unless the extra note is really there
-const COST = { '': 0, m: 0, 7: 0.05, m7: 0.05, maj7: 0.05, sus4: 0.06 };
+const COST = { '': 0, m: 0, 7: 0.05, m7: 0.05, maj7: 0.05, sus4: 0.12 };
 
 const CHORDS = [];
 for (let r = 0; r < 12; r++) for (const [type, steps] of Object.entries(TYPES)) {
@@ -19,6 +19,9 @@ for (let r = 0; r < 12; r++) for (const [type, steps] of Object.entries(TYPES)) 
   const n = Math.hypot(...v);
   CHORDS.push({ root: r, type, name: NAMES[r] + type, v: v.map((q) => q / n) });
 }
+
+/** How well the lowest note suits a chord: the root is best, but D/F# and C/G are common too. */
+const lowNote = (bass, { root, type }) => bass[root] + 0.7 * bass[(root + TYPES[type][1]) % 12] + 0.3 * bass[(root + 7) % 12];
 
 /** One chord (or null) per beat. */
 export function detectChords({ note, T }, frameTime, beats, downbeats) {
@@ -57,10 +60,10 @@ export function detectChords({ note, T }, frameTime, beats, downbeats) {
     for (let s = 0; s < S; s++) {
       let dot = 0;
       if (norm > 0) for (let i = 0; i < 12; i++) dot += all[b][i] * CHORDS[s].v[i];
-      emit[s] = norm > 0.15 ? dot / norm + 0.15 * bass[b][CHORDS[s].root] - COST[CHORDS[s].type] - 0.05 * outside[s] : 0;
+      emit[s] = norm > 0.15 ? dot / norm + 0.45 * lowNote(bass[b], CHORDS[s]) - COST[CHORDS[s].type] - 0.05 * outside[s] : 0;
     }
-    emit[S] = norm > 0.15 ? 0.55 : 0.9; // "no chord"
-    const change = isDown.has(b) ? 0.15 : 0.35;
+    emit[S] = norm > 0.15 ? 0.3 : 0.9; // "no chord"
+    const change = isDown.has(b) ? 0.15 : 0.5;
     let best = 0;
     for (let s = 1; s <= S; s++) if (score[s] > score[best]) best = s;
     const next = new Float64Array(S + 1), from = new Int16Array(S + 1);
@@ -75,6 +78,13 @@ export function detectChords({ note, T }, frameTime, beats, downbeats) {
   let s = score.indexOf(Math.max(...score));
   const out = new Array(nB);
   for (let b = nB - 1; b >= 0; b--) { out[b] = s === S ? null : CHORDS[s]; s = back[b][s]; }
+  // a sus4 that never moves to its own plain chord is usually a note held through the changes
+  for (let a = 0, b; a < nB; a = b) {
+    for (b = a + 1; b < nB && out[b] === out[a];) b++;
+    if (out[a]?.type !== 'sus4') continue;
+    const { root } = out[a];
+    if (out[a - 1]?.root !== root && out[b]?.root !== root) out.fill(CHORDS.find((c) => c.root === root && c.type === ''), a, b);
+  }
   return out;
 }
 

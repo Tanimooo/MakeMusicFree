@@ -71,6 +71,12 @@ export async function pianoNotes(mono44, windows, run, progress = () => {}) {
   for (let i = 0; i < total; i += STEP) {
     const x = new Float32Array(SEG), s = i - PAD, a = Math.max(s, 0), b = Math.min(s + SEG, mono44.length);
     if (b > a) x.set(mono44.subarray(a, b), a - s);
+    if (!x.some((v) => v)) { // silence: nothing to listen to, and any note still sounding ends here
+      for (const list of kept) if (list.length) list.at(-1).off = true;
+      from = new Array(SYM).fill(0);
+      progress(Math.min(1, (i + STEP) / total));
+      continue;
+    }
     const { score, diag, ctx } = await run('piano', { feat: [features(x, windows, bank, fft), [1, T, MELS, WINS]] });
     const D = ctx.length / (SYM * T), found = [];
     const nextFrom = new Array(SYM).fill(0);

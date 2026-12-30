@@ -21,13 +21,13 @@ button, select, input { font: inherit; color: inherit; }
 .mono { font-family: var(--mono); font-size: 0.85rem; }
 
 /* keys: they sit up on a hard shadow and go down when pressed */
-.key, .tools :is(button, select, input:not([type=checkbox], [type=range]), summary) {
+.key, .tools :where(button, select, input:not([type=checkbox], [type=range]), summary) {
   display: inline-block; padding: 8px 14px; border: var(--rule); border-radius: 8px; background: var(--white); color: var(--ink);
   font-weight: 600; text-decoration: none; box-shadow: var(--shadow); cursor: pointer; transition: translate 0.08s, box-shadow 0.08s;
 }
-.tools :is(select, input) { box-shadow: none; }
-.tools input { cursor: text; font-family: var(--mono); }
-.key:hover, .tools :is(button, summary):hover { background: var(--lime); }
+.tools :where(select, input:not([type=checkbox], [type=range])) { box-shadow: none; }
+.tools :where(input:not([type=checkbox], [type=range])) { cursor: text; font-family: var(--mono); }
+.key:hover, .tools :where(button, summary):hover { background: var(--lime); }
 .key:active, .key[aria-pressed=true], .tools :is(button:active, summary:active, [aria-pressed=true], [open] > summary) { translate: 3px 3px; box-shadow: 0 0 0 var(--ink); }
 .key.primary, .tools .solid, .tools [aria-pressed=true], .tools [open] > summary { background: var(--cobalt); color: var(--white); }
 .key.primary:hover, .tools .solid:hover { background: #1d4fd0; }

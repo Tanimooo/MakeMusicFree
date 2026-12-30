@@ -18,7 +18,7 @@ $('#content').addEventListener('click', () => { if (!menu.inert) toggle(false); 
 
 if (!still) {
   const words = document.querySelectorAll('h1 b');
-  const drift = () => words.forEach((w, i) => w.style.setProperty('--lag', `${(Math.min(scrollY, innerHeight) * [-0.05, 0.09, 0.03, -0.07][i]).toFixed(1)}px`));
+  const drift = () => words.forEach((w, i) => w.style.setProperty('--lag', `${(Math.min(scrollY, innerHeight) * [-0.12, -0.08, -0.04, 0][i]).toFixed(1)}px`));
   addEventListener('scroll', drift, { passive: true });
   drift();
 }

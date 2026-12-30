@@ -106,20 +106,8 @@ symbol { overflow: visible; }
 #export summary { list-style: none; } #export summary::-webkit-details-marker { display: none; }
 #export div { position: absolute; right: 0; top: calc(100% + 6px); display: grid; gap: 4px; width: 170px; padding: 8px; background: var(--white); border: var(--rule); border-radius: 12px; box-shadow: var(--shadow); }
 #export div button { border-color: transparent; box-shadow: none; text-align: left; }
-#editor { display: grid; gap: 10px; padding-top: 10px; border-top: var(--rule); }
-#editor p { margin: 0; }
-#editor .neck { display: flex; flex-wrap: wrap; gap: 6px; }
-#editor .neck label { display: grid; justify-items: center; font: 0.8rem var(--mono); }
-#editor .neck input { width: 52px; text-align: center; }
-#editor .chip { display: inline-flex; align-items: center; gap: 2px; border: var(--rule); border-radius: 9px; padding-left: 10px; }
-#editor .chip button { border: 0; box-shadow: none; padding: 7px 9px; background: none; }
-#editor input[type=checkbox] { accent-color: var(--ink); width: 18px; height: 18px; vertical-align: -3px; }
-#editor .chord { width: 90px; }
-#editor .add { width: 74px; }
 #note:empty { display: none; }
 #paper { position: relative; overflow-x: auto; background: var(--paper); min-height: 300px; }
-#selected { position: absolute; pointer-events: none; background: rgb(190 242 100 / 0.55); border: var(--rule); border-radius: 5px; mix-blend-mode: multiply; }
-.editing #score { cursor: pointer; }
 .at-cursor-bar { background: rgb(190 242 100 / 0.3); }
 .at-cursor-beat { background: var(--coral); width: 2px; }
 .at-highlight * { fill: var(--cobalt); stroke: var(--cobalt); }
@@ -164,6 +152,7 @@ footer strong { margin-right: auto; font: 800 1.6rem var(--display); letter-spac
   #steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   :root { --rail: 44px; --side: 16px; }
   .wordmark { font-size: 1.05rem; }
+  #drop { padding: 10px; } #drop .paper { padding: 10px 10px 8px 52px; } .side { left: 8px; top: 10px; }
   #deck { box-shadow: 4px 4px 0 var(--ink); }
   #tape { grid-template-columns: auto minmax(0, 1fr); } #clock { grid-column: 1 / -1; }
 }

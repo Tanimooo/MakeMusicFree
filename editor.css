@@ -1,0 +1,33 @@
+/* The editing panel and the highlight on the score. Colours and fonts come from theme.css. */
+#editor { display: grid; gap: 10px; padding-top: 10px; border-top: 1.5px solid var(--ink); }
+#editor p { margin: 0; }
+#editor .keys { font-size: 0.85rem; }
+#editor .neck { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#editor .neck label { display: grid; justify-items: center; font-size: 0.8rem; }
+#editor .neck label.drum { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: inherit; }
+#editor .neck input { width: 52px; padding-inline: 4px; text-align: center; }
+#editor .neck .on input { background: var(--accent, var(--lime)); }
+#editor .chip { display: inline-flex; align-items: center; border: 1.5px solid var(--ink); border-radius: 9px; }
+#editor .chip button { border: 0; padding: 7px 9px; background: none; color: inherit; box-shadow: none; }
+#editor .chip button[aria-pressed=true] { background: var(--accent, var(--lime)); border-radius: 7px; }
+#editor .neck input[type=checkbox] { accent-color: var(--ink); width: 18px; height: 18px; }
+#editor .chord { width: 90px; }
+#editor .neck .add { width: 84px; }
+#paper { isolation: isolate; } /* keeps the playhead under the toolbar */
+#selected, #selected-note { position: absolute; pointer-events: none; border-radius: 5px; mix-blend-mode: multiply; }
+#selected { background: var(--accent, var(--lime)); opacity: 0.45; }
+#selected-note { border: 2px solid var(--ink); }
+.editing #score { cursor: pointer; }
+.editing:not(.playing) :is(.at-cursor-bar, .at-cursor-beat) { visibility: hidden; }
+#result { overflow-anchor: none; } /* app.js holds the score still when the panel changes height */
+body:not(.editing) .hear { display: none; }
+@media (max-width: 700px) { /* on a phone the panel sits at the bottom, so the score stays visible */
+  #editor { position: fixed; z-index: 20; left: var(--rail, 0px); right: 0; bottom: 0; padding: 10px; background: var(--card); }
+  #editor .row { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  #editor .row > * { flex: none; }
+  #editor .neck { flex-wrap: nowrap; overflow-x: auto; }
+  #editor .neck > * { flex: none; }
+  #editor .neck input { width: 44px; }
+  #editor .keys { display: none; }
+  .editing #paper { margin-bottom: 220px; }
+}
