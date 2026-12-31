@@ -45,7 +45,7 @@ Also: `sync` ([start, end] in seconds of the recording for each beat, or null), 
 `t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. Piano has two voices, right hand then left.
 
 ## Licences
-This app must stay free of charge: the drum model is non-commercial.
+This app must stay free of charge: the drum model and the guitar splitter are non-commercial.
 
 | Part | Licence |
 | --- | --- |
@@ -54,6 +54,7 @@ This app must stay free of charge: the drum model is non-commercial.
 | [Beat This!](https://github.com/CPJKU/beat_this) (`models/beats.onnx`, from [beat_this_cpp](https://github.com/mosynthkey/beat_this_cpp)) | MIT |
 | [ADTOF](https://github.com/MZehren/ADTOF) (`models/drums.onnx`, converted from [ADTOF-pytorch](https://github.com/xavriley/ADTOF-pytorch)) | CC BY-NC-SA 4.0 |
 | [Demucs](https://github.com/adefossez/demucs) htdemucs_6s, downloaded from [Hugging Face](https://huggingface.co/StemSplitio/htdemucs-6s-onnx) when needed | code MIT, weights probably non-commercial |
+| [BS-RoFormer piano and guitar](https://huggingface.co/becruily/bs-roformer-piano-guitar) by becruily (`models/guitar-splitter.onnx`, converted and stored in 8 bits by `tools/guitar_splitter.py`) | CC BY-NC 4.0 |
 | [Whisper](https://github.com/openai/whisper) base or small, downloaded from [Hugging Face](https://huggingface.co/onnx-community/whisper-base_timestamped) when lyrics are asked for (`models/whisper-words.json` is its word list) | MIT |
 | [alphaTab](https://alphatab.net) | MPL 2.0 |
 | [ONNX Runtime](https://onnxruntime.ai) | MIT |

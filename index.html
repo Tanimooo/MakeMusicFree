@@ -100,6 +100,12 @@
               <label><input type="radio" name="full" value="yes" checked><span class="key">The whole band</span></label>
               <label><input type="radio" name="full" value=""><span class="key">Just that instrument</span></label>
             </fieldset>
+            <fieldset id="patience">
+              <legend>In a hurry?</legend>
+              <label><input type="radio" name="patient" value="" checked><span class="key">Keep it quick</span></label>
+              <label><input type="radio" name="patient" value="yes"><span class="key">Take your time</span></label>
+              <p>Taking its time, it catches more of the guitar or piano in a full band. With a decent graphics card you get that either way.</p>
+            </fieldset>
             <div class="go">
               <button id="go" class="key primary" disabled>Write it out</button>
               <button id="open-saved" type="button" class="key">Open a saved song</button>
@@ -202,7 +208,7 @@
         <li><h3>Writes it out</h3><p>Play along, tweak the tempo, fix wrong notes, then export it.</p></li>
       </ol>
       <div class="asides">
-        <p class="frame"><strong>The first go is slow.</strong> Your browser has to download the listeners, up to <span class="mono">220 MB</span>. They stay on your computer after that, and a full song usually takes a few minutes. Save the song when it's done and it opens straight away next time.</p>
+        <p class="frame"><strong>The first go is slow.</strong> Your browser has to download the listeners, up to <span class="mono">250 MB</span>. They stay on your computer after that, and a full song usually takes a few minutes. Save the song when it's done and it opens straight away next time.</p>
         <p class="frame"><strong>YouTube links don't work here.</strong> YouTube's terms don't allow pulling the audio out, so bring a file you already have.</p>
       </div>
     </section>
@@ -221,6 +227,7 @@
         <div><dt><a href="https://github.com/MZehren/ADTOF">ADTOF</a></dt><dd>drums</dd></div>
         <div><dt><a href="https://github.com/CPJKU/beat_this">Beat This!</a></dt><dd>beats</dd></div>
         <div><dt><a href="https://github.com/adefossez/demucs">Demucs</a></dt><dd>splitting the band</dd></div>
+        <div><dt><a href="https://huggingface.co/becruily/bs-roformer-piano-guitar">BS-RoFormer by becruily</a></dt><dd>a closer listen for guitar and piano</dd></div>
         <div><dt><a href="https://github.com/openai/whisper">Whisper</a></dt><dd>lyrics</dd></div>
         <div><dt><a href="https://alphatab.net">alphaTab</a></dt><dd>drawing and playing the score</dd></div>
       </dl>
