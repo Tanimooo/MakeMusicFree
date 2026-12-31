@@ -142,3 +142,11 @@ test('a chord with another bass note gets its own shape', () => {
   const low = (bar) => Math.min(...sheet.voices[0].find((e) => e.t === bar * 48).n.map((n) => pitchOf(sheet, n))) % 12;
   assert.deepEqual([low(12), low(13)], [2, 6]);
 });
+
+test('a strum that is slightly spread out is written as one chord, and quick notes stay apart', () => {
+  const beats = Array.from({ length: 17 }, (_, i) => i * 0.5), note = (start, pitch) => ({ start, end: start + 0.3, pitch, amp: 0.8, attack: 0.9 });
+  // six strings 6 ms apart, right across the line between two sixteenths, then two quick single notes
+  const strum = [40, 47, 52, 56, 59, 64].map((p, i) => note(1.045 + i * 0.006, p));
+  const sheet = makeSheet({ instrument: 'guitar', duration: 8, beats, downbeats: [0, 4, 8, 12], chords: beats.map(() => null), notes: [note(0, 40), ...strum, note(2, 64), note(2.125, 67)] }, { capo: 0 });
+  assert.deepEqual(sheet.voices[0].map((e) => e.n.length), [1, 6, 1, 1]);
+});

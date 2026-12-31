@@ -117,7 +117,7 @@ function choosePath(columns, beatSeconds) {
       let best = { total: Infinity };
       prev.options.forEach((p, i) => {
         const was = prev.best[i], hand = o.hand ?? was.hand, move = Math.abs(hand - was.hand);
-        const total = was.total + o.cost + move * (seconds < 0.3 ? 0.5 : 0.2) + (o.shape !== p.shape && col.chord === prev.chord ? 0.6 : 0);
+        const total = was.total + o.cost + move * (seconds < 0.3 ? 0.8 : 0.35) + (o.shape !== p.shape && col.chord === prev.chord ? 0.6 : 0);
         if (total < best.total) best = { total, hand, from: i };
       });
       return best;
