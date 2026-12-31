@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addLine, lineText, moveLyrics, placeLyrics, setLine, sungAt } from '../js/lyrics.js';
 import { deleteBar, insertBar } from '../js/editor.js';
-import { align, pieces, sungParts, toVoice, whisperMel } from '../js/listen.js';
+import { align, loudness, pieces, sungParts, toVoice, whisperMel } from '../js/listen.js';
 import { separate } from '../js/separate.js';
 
 const make = () => ({ // half a second to a beat, first bar line at 1 s
@@ -93,4 +93,13 @@ test('splitting can also give one mono group, and leaves the others alone', asyn
   assert.deepEqual([c, d], [a, b]);
   assert.equal(none, undefined);
   assert.ok(Math.abs(mid[100] / ((a[100] + b[100]) / 2) - 4 / 5) < 1e-5);
+});
+
+test('what the splitter leaves behind is not singing, but quiet singing is', () => {
+  const rate = 16000, tone = (level, from, to, out) => { for (let i = from * rate; i < to * rate; i++) out[i] = Math.sin(i / 10) * level; return out; };
+  const song = loudness([new Float32Array(44100 * 30).map((_, i) => Math.sin(i / 20) * 0.4)], 8);
+  assert.ok(Math.abs(song - 0.08) < 0.001);
+  assert.deepEqual(sungParts(tone(0.0008, 0, 30, new Float32Array(rate * 30)), song), []); // 54 dB below the song
+  const quiet = tone(0.01, 12, 18, tone(0.3, 0, 10, new Float32Array(rate * 30))); // a verse 30 dB below the rest
+  assert.deepEqual(sungParts(tone(0.0008, 20, 30, quiet), song), [[0, 200], [240, 360]]);
 });

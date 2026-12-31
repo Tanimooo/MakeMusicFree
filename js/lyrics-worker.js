@@ -22,8 +22,8 @@ ort.env.logLevel = 'error';
 
 const say = (stage, value) => postMessage({ type: 'progress', stage, value });
 
-/** voice: the separated vocals at 16 kHz, or null to listen to mix, the whole recording at 44.1 kHz. */
-onmessage = async ({ data: { voice, mix, ears } }) => {
+/** voice: the separated vocals at 16 kHz, or null to listen to mix, the whole recording at 44.1 kHz. song: how loud the recording is. */
+onmessage = async ({ data: { voice, mix, song, ears } }) => {
   try {
     const { url, mb, ...shape } = EARS[ears], sessions = [];
     const words = await (await fetch(here + 'models/whisper-words.json')).json();
@@ -31,7 +31,7 @@ onmessage = async ({ data: { voice, mix, ears } }) => {
       sessions.push(await ort.InferenceSession.create(await fetchModel({ url: url + name, mb: mb[i] }, say), { executionProviders: ['wasm'] }));
     }
     say('Listening to the singing', null);
-    const { lines } = await hearWords(voice ?? toVoice(mix), whisper(ort, ...sessions, shape), { words, quiet: QUIET, report: (p) => say('Listening to the singing', p) });
+    const { lines } = await hearWords(voice ?? toVoice(mix), whisper(ort, ...sessions, shape), { words, quiet: QUIET, song, report: (p) => say('Listening to the singing', p) });
     postMessage({ type: 'done', lines });
   } catch (e) {
     console.error(e);
