@@ -31,8 +31,23 @@ export function toVoice(channels) {
 
 const TICK = VOICE_RATE / 20; // 50 ms
 
-/** Stretches with singing in them, [start, end] in 50 ms steps. */
-export function sungParts(voice) {
+/** How loud (power) the loud parts of a recording are. every: how many samples to skip between looks. */
+export function loudness(channels, every = 1) {
+  const size = 4000, sums = [];
+  for (let i = 0; i + size * every <= channels[0].length; i += size * every) {
+    let sum = 0;
+    for (let c = 0; c < channels.length; c++) for (let k = 0; k < size; k++) sum += channels[c][i + k * every] ** 2;
+    sums.push(sum / size / channels.length);
+  }
+  return sums.sort((a, b) => a - b)[Math.floor(sums.length * 0.95)] ?? 0;
+}
+
+/**
+ * Stretches with singing in them, [start, end] in 50 ms steps. song: loudness() of the whole recording, if voice was split
+ * from it. What the splitter leaves in the voice track when nobody sings is 50 dB or more below the song, and Whisper makes
+ * up words for it ("Thank you."). Even whispered singing is well above that.
+ */
+export function sungParts(voice, song = 0) {
   const level = Array.from({ length: Math.ceil(voice.length / TICK) }, (_, i) => {
     let sum = 0;
     for (let k = i * TICK; k < Math.min(voice.length, (i + 1) * TICK); k++) sum += voice[k] * voice[k];
@@ -40,9 +55,10 @@ export function sungParts(voice) {
   });
   const loud = [...level].sort((a, b) => a - b)[Math.floor(level.length * 0.95)] ?? 0;
   if (loud < 1e-7) return [];
+  const least = Math.max(loud * 2e-4, song * 1e-4); // 37 dB below the loud singing, 40 dB below the song
   const parts = [];
   level.forEach((v, i) => {
-    if (v < loud * 2e-3) return; // 27 dB below the loud parts
+    if (v < least) return;
     if (parts.length && i - parts.at(-1)[1] <= 6) parts.at(-1)[1] = i + 1; else parts.push([i, i + 1]);
   });
   return parts.filter(([a, b]) => b - a >= 4);
@@ -131,7 +147,8 @@ const best = (a, from, to) => { let m = from; for (let i = from; i < to; i++) if
 
 /** Tokens and how likely they were. model.start(tokens) and model.next(token) give the scores for the token after. */
 async function write(model, lang, seconds, quiet) {
-  const tokens = [], most = Math.min(220, Math.round(20 + seconds * 9)), last = TIME + Math.round(seconds / 0.02);
+  let looped = 0;
+  const tokens = [], odds = [], most = Math.min(220, Math.round(20 + seconds * 9)), last = TIME + Math.round(seconds / 0.02);
   let scores = await model.start([START, lang, WRITE]), total = 0;
   while (tokens.length < most) {
     for (const t of quiet) scores[t] = -Infinity;
@@ -146,15 +163,23 @@ async function write(model, lang, seconds, quiet) {
     const all = logSum(scores, 0, scores.length), when = logSum(scores, TIME, scores.length);
     const next = when > scores[best(scores, 0, TIME)] ? best(scores, TIME, scores.length) : best(scores, 0, TIME);
     total += scores[next] - all;
+    odds.push(scores[next] - all);
     if (next === END) break;
     tokens.push(next);
-    if (looping(tokens)) break;
+    looped = looping(tokens);
+    if (looped) break;
     scores = await model.next(next);
   }
-  return { tokens, sure: total / (tokens.length + 1) };
+  const sure = total / (tokens.length + 1);
+  if (looped && sure < -0.4) { // stuck on something made up: leave the whole loop out
+    let from = tokens.length;
+    for (let left = looped; left && from; from--) if (tokens[from - 1] < TIME) left--;
+    tokens.length = odds.length = from;
+  }
+  return { tokens, odds, sure };
 }
 
-/** Whisper can get stuck repeating itself. Songs repeat too, so only a line heard more than six times running counts. */
+/** Whisper can get stuck repeating itself. Songs repeat too, so only a line heard more than six times running counts. Gives how many tokens the loop has. */
 function looping(tokens) {
   const text = tokens.filter((t) => t < TIME), n = text.length;
   for (let size = 1; size <= 12; size++) {
@@ -162,9 +187,9 @@ function looping(tokens) {
     if (n < size * times) continue;
     let same = 0;
     while (same < size * (times - 1) && text[n - 1 - same] === text[n - 1 - same - size]) same++;
-    if (same >= size * (times - 1)) return true;
+    if (same >= size * (times - 1)) return same + size;
   }
-  return false;
+  return 0;
 }
 
 /** When each token is sung, in 20 ms steps, from where the model was looking when it wrote it. looks: rows x frames */
@@ -205,11 +230,12 @@ function toWords(tokens, spell) {
  * voice: 16 kHz. model: { hear(mel), start(tokens), next(token), looks(tokens, frames) }, words and quiet: see lyrics-worker.js.
  * Gives { lang, lines: [[{ start, end, text }]] }, in seconds.
  */
-export async function hearWords(voice, model, { words, quiet, report = () => {} }) {
-  const parts = sungParts(voice), list = pieces(parts, voice.length), spell = speller(words), lines = [];
+export async function hearWords(voice, model, { words, quiet, song = 0, report = () => {} }) {
+  const parts = sungParts(voice, song), list = pieces(parts, voice.length), spell = speller(words), lines = [];
   let lang = null;
-  if (list.length) { // the language comes from the longest piece
-    const [a, b] = list.reduce((m, p) => (p[1] - p[0] > m[1] - m[0] ? p : m));
+  if (list.length) { // the language comes from the piece with the most singing in it
+    const strength = ([a, b]) => { let sum = 0; for (let i = a; i < b; i += 4) sum += voice[i] * voice[i]; return sum; };
+    const [a, b] = list.reduce((m, p) => (strength(p) > strength(m) ? p : m));
     await model.hear(whisperMel(voice.subarray(a, b)));
     lang = best(await model.start([START]), ...LANGS);
   }
@@ -217,10 +243,12 @@ export async function hearWords(voice, model, { words, quiet, report = () => {} 
     const seconds = (b - a) / VOICE_RATE, offset = a / VOICE_RATE;
     await model.hear(whisperMel(voice.subarray(a, b)));
     const empty = noVoice(await model.start([START]));
-    const { tokens, sure } = await write(model, lang, seconds, quiet);
+    const { tokens, odds, sure } = await write(model, lang, seconds, quiet);
     if (globalThis.DEBUG) console.log(offset.toFixed(1), seconds.toFixed(1), sure.toFixed(2), empty.toFixed(2), spell(tokens.filter((t) => t < END)));
-    const text = tokens.filter((t) => t < END);
-    if (text.length && sure > (empty > 0.6 ? -0.6 : -1.2)) {
+    const text = tokens.filter((t) => t < END), textOdds = odds.filter((_, i) => tokens[i] < END);
+    // a word or two on their own, and not a sure one ("Bye!"), is what Whisper writes when it hears nobody
+    const stray = text.length < 5 && textOdds.reduce((x, y) => x + y, 0) / text.length < -0.8;
+    if (text.length && !stray && sure > (empty > 0.6 ? -0.6 : -1.2)) {
       const frames = Math.min(1500, Math.floor(seconds / 0.02)), before = [START, lang, WRITE, NO_TIMES];
       const at = align(await model.looks([...before, ...text, END], before.length - 1, text.length + 1, frames), text.length + 1, frames);
       const breaks = new Set(); // where Whisper starts a new line

@@ -1,4 +1,5 @@
 // The lyrics strip above the score: finds the words on request, follows the playback, and takes corrections.
+import { loudness } from './listen.js';
 import { addLine, lineText, placeLyrics, setLine, sungAt } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -39,7 +40,7 @@ export class LyricsView {
     };
     this.show();
     this.#progress('Starting up', null);
-    this.#worker.postMessage({ voice, mix: voice ? null : mix, ears: $('ears').value });
+    this.#worker.postMessage({ voice, mix: voice ? null : mix, song: voice ? loudness(mix, 8) : 0, ears: $('ears').value });
   }
 
   #progress(text, value) {
