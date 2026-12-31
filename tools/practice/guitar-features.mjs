@@ -1,0 +1,31 @@
+// Step 1 of training the guitar network: ORT=/folder/with/node_modules node guitar-features.mjs OUT.bin FOLDER...
+// Writes what js/guitarnet.js sees of each possible note, then 1 if it was really played and 0 if not. FOLDERs are made by songs.py or real.py.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { halveRate, toMono } from '../../js/dsp.js';
+import { SEES, candidates, views } from '../../js/guitarnet.js';
+import { pitchActivations } from '../../js/pitch.js';
+import { match } from './score.mjs';
+
+const ort = createRequire(path.join(process.env.ORT, 'x.js'))('onnxruntime-node');
+const model = await ort.InferenceSession.create(fileURLToPath(new URL('../../models/pitch.onnx', import.meta.url)), { logSeverityLevel: 3 });
+const run = async (_, feeds) => {
+  const input = Object.fromEntries(Object.entries(feeds).map(([k, [data, dims]]) => [k, new ort.Tensor('float32', data, dims)]));
+  return Object.fromEntries(Object.entries(await model.run(input)).map(([k, v]) => [k, v.data]));
+};
+const [out, ...folders] = process.argv.slice(2), parts = [];
+for (const dir of folders.flatMap((f) => fs.readdirSync(f).map((n) => path.join(f, n)))) {
+  const truth = JSON.parse(fs.readFileSync(path.join(dir, 'truth.json')));
+  if (truth.target !== 'guitar') continue;
+  const b = fs.readFileSync(path.join(dir, fs.existsSync(path.join(dir, 'stem.f32')) ? 'stem.f32' : 'mix.f32'));
+  const a = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), half = a.length / 2;
+  const act = await pitchActivations(halveRate(toMono([a.subarray(0, half), a.subarray(half)])), run);
+  const found = candidates(act).map((n) => ({ ...n, t: n.start, p: n.pitch })), x = views(act, found);
+  const real = new Set(match(truth.notes.map(([t, , p]) => ({ t, p: Math.round(p) })), found, 0.05, (s, f) => s.p === f.p).map(([, f]) => f));
+  const rows = new Float32Array(found.length * (SEES + 1));
+  found.forEach((n, i) => { rows.set(x.subarray(i * SEES, (i + 1) * SEES), i * (SEES + 1)); rows[i * (SEES + 1) + SEES] = +real.has(n); });
+  parts.push(Buffer.from(rows.buffer));
+}
+fs.writeFileSync(out, Buffer.concat(parts));

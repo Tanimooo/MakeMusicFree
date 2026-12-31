@@ -65,7 +65,7 @@ const every = (n, from, step) => Array.from({ length: Math.max(0, Math.ceil((n -
 export function usualCount({ beats, downbeats }) {
   if (beats.length < 8) return { beats, downbeats };
   const { perBar, phase } = bars(downbeats), tempo = 60 / middle(beats.slice(1).map((b, i) => b - beats[i]));
-  if (perBar === 2 && tempo < 80) {
+  if (perBar === 2 && tempo < 70) {
     return { beats: beats.flatMap((b, i) => (i < beats.length - 1 ? [b, (b + beats[i + 1]) / 2] : [b])), downbeats: downbeats.map((d) => 2 * d) };
   }
   if (perBar === 6 && tempo > 150) {
