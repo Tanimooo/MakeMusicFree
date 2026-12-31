@@ -1,6 +1,6 @@
 // Editing: pure functions that change a sheet, and the panel that calls them.
 import { chordSteps, parseChord } from './chords.js';
-import { BEAT, shapeOf, stepAt } from './score.js';
+import { BEAT, leadsTo, shapeOf, stepAt } from './score.js';
 import { closeGap, openGap } from './lyrics.js';
 import { button, drumPads, hasButton, keyboard, lengthRow, make, neck, slide } from './pads.js';
 
@@ -84,7 +84,9 @@ export function split(sheet, voice, ev) {
   const first = snap(sheet, ev.t + Math.floor(ev.d / 2)) - ev.t;
   if (first <= 0) return false;
   checked(ev);
-  sheet.voices[voice].push({ t: ev.t + first, d: ev.d - first, n: structuredClone(ev.n) });
+  const second = structuredClone(ev.n);
+  for (const n of ev.n) delete n.x; // only the second half leads into the next note
+  sheet.voices[voice].push({ t: ev.t + first, d: ev.d - first, n: second });
   sheet.voices[voice].sort((a, b) => a.t - b.t);
   ev.d = first;
   return true;
@@ -164,10 +166,20 @@ export function putNotes(sheet, sel, notes) {
   const ev = eventAt(sheet, sel.voice, sel.t), fresh = !ev && notes.length;
   setNotes(sheet, sel.voice, ev?.t ?? sel.t, notes, fresh ? fitLength(sheet, sel.voice, sel.t, sel.pen ?? Math.min(sel.rest, BEAT)) : BEAT);
 }
+const pick = (n) => (n?.x ? { x: n.x } : {});
+/** Switch a hammer-on ('h') or slide ('s') out of the note on this string on or off. */
+export function lead(sheet, sel, line, x) {
+  const n = notesAt(sheet, sel).find((o) => o.s === line);
+  if (!n) return;
+  if (n.x === x) delete n.x; else n.x = x;
+  delete n.c;
+}
 /** Put `notes` in place of the one on `line` (null for none), at the selected place. */
 function swap(sheet, sel, line, notes) {
   const lines = notes.map((n) => lineOf(sheet, n));
-  const rest = notesAt(sheet, sel).filter((n) => lineOf(sheet, n) !== line && !lines.includes(lineOf(sheet, n)));
+  const was = notesAt(sheet, sel);
+  if (sheet.instrument === 'guitar') notes = notes.map((n) => ({ ...n, ...pick(was.find((o) => o.s === n.s)) })); // another fret, still a slide
+  const rest = was.filter((n) => lineOf(sheet, n) !== line && !lines.includes(lineOf(sheet, n)));
   putNotes(sheet, sel, inOrder([...rest, ...notes]));
 }
 
@@ -201,6 +213,7 @@ export function keyAction(sheet, sel, { key, shift = false, typed = null }) {
 
   if (sheet.instrument === 'guitar') {
     if (arrow) return { line: Math.max(0, Math.min(5, line + arrow)) };
+    if ((key === 'h' || key === 's') && note) return { line, edit: (s) => lead(s, sel, line, key) };
     let f = null, again = false;
     if (/^\d$/.test(key)) {
       again = typed !== null && typed * 10 + +key <= 24 && typed > 0;
@@ -285,7 +298,7 @@ export function boxes(sheet, sel, all) {
 export const KIT = [[35, 'Kick'], [38, 'Snare'], [42, 'Hi-hat'], [47, 'Tom'], [49, 'Crash'], [46, 'Open hat'], [51, 'Ride'], [48, 'High tom'], [43, 'Floor tom']];
 
 const HELP = {
-  guitar: 'Tap the neck, or type a fret number. ↑ ↓ change string, ← → move along, + − raise or lower the fret, [ ] shorten or lengthen, Delete removes the note.',
+  guitar: 'Tap the neck, or type a fret number. ↑ ↓ change string, ← → move along, + − raise or lower the fret, [ ] shorten or lengthen, H hammer-on or pull-off, S slide, Delete removes the note.',
   piano: 'Tap the keys to add or remove notes. Or type A to G to swap the note (with Shift, add one), ↑ ↓ to move it (with Shift, a whole octave), ← → to move along, [ ] to shorten or lengthen, Delete to remove it.',
   drums: 'Tap the pads, or use 1 to 9. ← → move along, Delete removes the selected drum.',
 };
@@ -324,6 +337,14 @@ export function showPanel(panel, sheet, sel, { change, move, pick, length, hand,
     if (notes.some((n) => n.p === line)) for (const [text, key] of [['Note up', 'ArrowUp'], ['Note down', 'ArrowDown']]) {
       row.append(button(text, () => { const a = keyAction(sheet, sel, { key }); if (a) change(a.edit, a.line); }));
     }
+  }
+  const note = instrument === 'guitar' && notes.find((n) => n.s === line);
+  if (note) {
+    for (const [text, x, label] of [['Hammer to next', 'h', 'Hammer-on or pull-off into the next note'], ['Slide to next', 's', 'Slide into the next note']]) {
+      row.append(button(text, () => change((s) => lead(s, sel, line, x)), { keep: `lead-${x}`, label, on: note.x === x }));
+    }
+    const list = sheet.voices[voice];
+    if (note.x && !leadsTo(list, list.indexOf(ev), note)) row.append(make('span', { textContent: 'Shows up once the next note is on the same string, on another fret.' }));
   }
   if (instrument !== 'drums' && voice === 0) {
     const name = chordAt(sheet, t, sel.from)?.name ?? '', box = make('input', { className: 'chord', value: name, placeholder: 'none', maxLength: 24, autocapitalize: 'off', autocomplete: 'off', spellcheck: false });

@@ -9,7 +9,7 @@ const END = 'End of song';
 const DRUM_NAMES = { 35: 'Kick', 38: 'Snare', 42: 'HiHat', 47: 'Tom', 49: 'Crash', 46: 'OpenHat', 51: 'Ride', 48: 'HighTom', 43: 'FloorTom' };
 const DRUM_PITCHES = Object.fromEntries(Object.entries(DRUM_NAMES).map(([p, name]) => [name.toLowerCase(), +p]));
 const NOTE_HELP = {
-  guitar: '5/3 is string 5 (1 is the thinnest), fret 3',
+  guitar: '5/3 is string 5 (1 is the thinnest), fret 3. An h after the fret is a hammer-on or pull-off into the next note, an s is a slide',
   piano: 'C4 is middle C',
   drums: 'the drums are Kick, Snare, HiHat, OpenHat, Ride, Crash, HighTom, Tom and FloorTom',
 };
@@ -52,7 +52,7 @@ export function writeSong(sheet) {
     section('Lyrics', sheet.lyrics.map((l) => l.words.map((w) => ({ ...w, text: String(w.text).replace(/[\s\p{Cc}]+/gu, '') })).filter((w) => w.text)
       .map((w) => `${place(Math.round(w.t))}+${Math.round(w.d)} ${w.text}`).join(' ')).filter(Boolean));
   }
-  const write = guitar ? (n) => `${6 - n.s}/${n.f}` : sheet.instrument === 'piano' ? (n) => pitchName(n.p) : (n) => DRUM_NAMES[n.p];
+  const write = guitar ? (n) => `${6 - n.s}/${n.f}${n.x ?? ''}` : sheet.instrument === 'piano' ? (n) => pitchName(n.p) : (n) => DRUM_NAMES[n.p];
   sheet.voices.forEach((voice, i) => {
     const bars = Array.from({ length: sheet.bars }, (_, b) => [`${b + 1}`]);
     for (const ev of voice) if (ev.n.length) bars[Math.floor(ev.t / len)]?.push(`${ev.t % len}+${ev.d}${ev.stroke ?? ''} ${ev.n.map((n) => write(n) + (n.c === undefined ? '' : `~${Math.round(n.c * 100)}`)).join(' ')}`);
@@ -128,8 +128,8 @@ export function readSong(text) {
     const [, name, sure] = /^([^~]+)(?:~(\d{1,3}))?$/.exec(text) ?? [];
     let note = null;
     if (guitar) {
-      const m = /^([1-6])\/(\d{1,2})$/.exec(name);
-      if (m && +m[2] <= 24) note = { s: 6 - m[1], f: +m[2] };
+      const m = /^([1-6])\/(\d{1,2})([hs])?$/.exec(name);
+      if (m && +m[2] <= 24) note = { s: 6 - m[1], f: +m[2], ...(m[3] && { x: m[3] }) };
     } else {
       const p = piano ? parsePitch(name ?? '') : Object.hasOwn(DRUM_PITCHES, name?.toLowerCase() ?? '') ? DRUM_PITCHES[name.toLowerCase()] : null;
       if (p !== null) note = { p };
