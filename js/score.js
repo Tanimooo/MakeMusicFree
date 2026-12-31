@@ -101,6 +101,8 @@ export class Grid {
 const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
 const MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
 export const KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const SHARP = { 'Db minor': 'C# minor', 'Eb minor': 'D# minor', 'Ab minor': 'G# minor' }; // these are written with sharps
+export const keyName = (name) => SHARP[name] ?? name;
 export function findKey(notes) {
   const h = new Array(12).fill(0);
   for (const n of notes) h[n.pitch % 12] += Math.min(2, n.end - n.start) * n.amp;
@@ -113,7 +115,7 @@ export function findKey(notes) {
   let best = { c: -2 };
   for (let r = 0; r < 12; r++) for (const minor of [false, true]) {
     const c = corr(minor ? MINOR : MAJOR, r);
-    if (c > best.c) best = { c, name: `${KEYS[r]} ${minor ? 'minor' : 'major'}`, sig: (r + (minor ? 3 : 0)) % 12, signature: KEYS[(r + (minor ? 3 : 0)) % 12] };
+    if (c > best.c) best = { c, name: keyName(`${KEYS[r]} ${minor ? 'minor' : 'major'}`), sig: (r + (minor ? 3 : 0)) % 12, signature: KEYS[(r + (minor ? 3 : 0)) % 12] };
   }
   return best;
 }
@@ -168,7 +170,35 @@ function fingerings(pitches, strings, limit = 40) {
   return found.sort((a, b) => a.cost - b.cost).slice(0, limit);
 }
 
-function assignTab(events, strings) {
+const ALIKE = 0.6, HABIT = 3, ROUNDS = 3; // HABIT: what leaving the usual string costs, next to the hand moves in easiest()
+/**
+ * For each event, the same notes in the bars that repeat its bar: [{ pitch, other: the event there, same: how alike the bars are }].
+ * Bars are alike when most notes of the emptier one are in the other too, at most a sixteenth away.
+ */
+function repeats(events, barTicks) {
+  const bars = new Map(), found = new Map();
+  for (const ev of events) {
+    const bar = Math.floor(ev.tick / barTicks), at = ev.tick - bar * barTicks;
+    if (!bars.has(bar)) bars.set(bar, []);
+    for (const { pitch } of ev.notes) bars.get(bar).push({ ev, at, pitch });
+    found.set(ev, []);
+  }
+  for (const a of bars.values()) for (const b of bars.values()) {
+    if (a === b) continue;
+    const pairs = [];
+    for (const n of a) {
+      let twin = null;
+      for (const o of b) if (o.pitch === n.pitch && Math.abs(o.at - n.at) <= BEAT / 4 && !(twin && Math.abs(twin.at - n.at) <= Math.abs(o.at - n.at))) twin = o;
+      if (twin) pairs.push([n, twin]);
+    }
+    const same = Math.min(1, pairs.length / Math.min(a.length, b.length));
+    if (pairs.length >= 4 && same >= ALIKE) for (const [n, o] of pairs) found.get(n.ev).push({ pitch: n.pitch, other: o.ev, same });
+  }
+  return found;
+}
+
+/** Picks strings and frets: the least hand movement over the whole song, with repeats of a bar played in the same place. */
+function assignTab(events, strings, barTicks) {
   const cache = new Map(), columns = [];
   for (const ev of events) {
     let list = [...ev.notes].sort((a, b) => b.amp - a.amp).slice(0, 6);
@@ -182,17 +212,39 @@ function assignTab(events, strings) {
     }
     if (options.length) columns.push({ ev, options });
   }
+  const again = repeats(columns.map((c) => c.ev), barTicks);
+  easiest(columns, () => 0);
+  for (let round = 0; round < ROUNDS; round++) {
+    // how often this note is played on each string, here and in the bars like this one
+    const habits = new Map(columns.map(({ ev }) => {
+      const votes = new Map(); // pitch -> share of each string
+      for (const p of ev.tab) votes.set(strings[p.string] + p.fret, strings.map((_, s) => +(s === p.string)));
+      for (const { pitch, other, same } of again.get(ev)) {
+        const at = other.tab.find((p) => strings[p.string] + p.fret === pitch);
+        if (at && votes.has(pitch)) votes.get(pitch)[at.string] += same;
+      }
+      for (const v of votes.values()) { const sum = v.reduce((a, b) => a + b); v.forEach((x, s) => { v[s] = x / sum; }); }
+      return [ev, votes];
+    }));
+    easiest(columns, ({ ev }, { pos }) => (again.get(ev).length ? (HABIT * pos.reduce((sum, p) => sum + 1 - habits.get(ev).get(strings[p.string] + p.fret)[p.string], 0)) / pos.length : 0));
+  }
+  return columns.map((c) => c.ev);
+}
+
+/** Gives each column the option that is cheapest over the whole song. extra(column, option): what it costs besides reaching for it. */
+function easiest(columns, extra) {
   // weights chosen on 20 GuitarSet recordings, where the strings a real guitarist used are known. An open string is no
   // cheaper than another: a bonus for it took the hand further from where the player kept it.
   let prev = null;
   for (const col of columns) {
     const haste = prev && col.ev.tick - prev.ev.tick < 0.75 * BEAT ? 0.75 : 0.5;
     col.best = col.options.map((o) => {
-      if (!prev) return { total: o.cost, hand: o.lo || 1, from: -1 };
+      const cost = o.cost + extra(col, o);
+      if (!prev) return { total: cost, hand: o.lo || 1, from: -1 };
       let best = { total: Infinity };
       prev.best.forEach((p, i) => {
         const hand = o.lo || p.hand; // open strings leave the hand where it is
-        const total = p.total + o.cost + Math.abs(hand - p.hand) * haste;
+        const total = p.total + cost + Math.abs(hand - p.hand) * haste;
         if (total < best.total) best = { total, hand, from: i };
       });
       return best;
@@ -204,7 +256,6 @@ function assignTab(events, strings) {
     columns[c].ev.tab = columns[c].options[i].pos;
     i = columns[c].best[i].from;
   }
-  return columns.map((c) => c.ev);
 }
 
 // ---------------------------------------------------------------- the sheet
@@ -256,7 +307,7 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
   } else if (instrument === 'piano') voices = [notes.filter((n) => n.pitch >= 60), notes.filter((n) => n.pitch < 60)].map((v) => toEvents(v, grid));
   else voices = [toEvents(notes, grid)];
   if (!arranged) {
-    if (instrument === 'guitar') voices = [assignTab(voices[0], strings)];
+    if (instrument === 'guitar') voices = [assignTab(voices[0], strings, barTicks)];
     const all = voices.flat();
     if (!all.length) return null;
     first = Math.floor(Math.min(...all.map((e) => e.tick)) / barTicks);
