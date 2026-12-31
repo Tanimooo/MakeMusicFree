@@ -2,12 +2,14 @@
 // The score player leads. Its tempo is bent to follow the recording's beats, so the recording can run at its natural
 // speed, and small drifts are pulled back in without a jump.
 
+import { stretch } from './stretch.js';
+
 const RATE = 44100, TICKS = 960; // alphaTab's ticks to a beat
 /**
- * How late the recording comes out if it is lined up with the player's reported position, in seconds of the recording.
- * Measured in Chromium by recording both outputs, at speeds from 50% to 130%.
+ * How far the recording runs ahead of the player's reported position to be heard with it, in seconds. Measured by
+ * recording both: Chromium needs 0.04 and WebKitGTK (Safari's engine) 0, so in between neither is off by more than 0.02.
  */
-const lag = (rate) => rate * (0.062 - 0.08 * (1 - rate));
+const LAG = 0.02;
 export const TRACKS = ['original', 'stem', 'synth'];
 
 /** Which tracks sound: the soloed ones if there are any, otherwise the ones switched on. */
@@ -30,26 +32,12 @@ export function tempoMap(sheet) {
   return (sheet.sync ?? []).map((span, i) => ({ tick: i * TICKS, bpm: span && span[1] > span[0] ? (60 / (span[1] - span[0])) * pace(sheet) : sheet.tempo }));
 }
 
-/** One WAV file with every channel side by side, so the tracks can never slip against each other. */
-export function toWav(channels) {
-  const n = channels[0].length, c = channels.length, head = new DataView(new ArrayBuffer(68)), data = new Int16Array(n * c);
-  const text = (at, s) => [...s].forEach((ch, i) => head.setUint8(at + i, ch.charCodeAt(0)));
-  text(0, 'RIFF'); head.setUint32(4, 60 + data.byteLength, true); text(8, 'WAVEfmt ');
-  head.setUint32(16, 40, true); head.setUint16(20, 0xfffe, true); head.setUint16(22, c, true);
-  head.setUint32(24, RATE, true); head.setUint32(28, RATE * c * 2, true); head.setUint16(32, c * 2, true); head.setUint16(34, 16, true);
-  head.setUint16(36, 22, true); head.setUint16(38, 16, true); head.setUint32(40, c === 4 ? 0x33 : 3, true);
-  [1, 0x100000, 0xaa000080, 0x719b3800].forEach((v, i) => head.setUint32(44 + i * 4, v, true)); // "plain samples"
-  text(60, 'data'); head.setUint32(64, data.byteLength, true);
-  channels.forEach((ch, k) => { for (let i = 0, o = k; i < n; i++, o += c) data[o] = Math.max(-1, Math.min(1, ch[i])) * 32767; });
-  return new Blob([head, data], { type: 'audio/wav' });
-}
-
 /** api: alphaTab. getSheet(): the sheet being played. */
 export class Mixer {
   tracks = { original: { on: false, solo: false }, stem: { on: false, solo: false }, synth: { on: true, solo: false } };
   source = null; // { mix, stem }
   playing = false;
-  #media = null; #ctx = null; #gains = {}; #moved = 0;
+  #ctx = null; #run = null; #buffers = {}; // #run: the recording as it is playing now
 
   constructor(getSheet) { this.getSheet = getSheet; }
 
@@ -57,15 +45,14 @@ export class Mixer {
     this.api = api;
     api.midiLoad.on((midi) => this.#bend(midi));
     api.playerPositionChanged.on((e) => this.#follow(e));
-    api.playerStateChanged.on((e) => { this.playing = e.state === 1; if (!this.playing) this.#media?.pause(); this.apply(); });
+    api.playerStateChanged.on((e) => { this.playing = e.state === 1; this.apply(); });
   }
 
   /** source: { mix: [left, right], stem: [left, right] or null }, or null when there is only a sheet. */
   load(source) {
     if (source?.mix === this.source?.mix && source?.stem === this.source?.stem) return;
-    if (this.#media) { this.#media.pause(); URL.revokeObjectURL(this.#media.src); this.#media.removeAttribute('src'); this.#media = null; }
-    this.#ctx?.close();
-    this.#ctx = null; this.#gains = {};
+    this.#stop();
+    this.#buffers = {};
     this.source = source;
     this.apply();
   }
@@ -73,34 +60,60 @@ export class Mixer {
   get available() { return { original: !!this.source, stem: !!this.source?.stem, synth: true }; }
   get sounding() { return audible(this.tracks, this.available); }
 
-  /** Call from a click just before playback starts, because browsers only allow sound after one. */
-  start() { this.playing = true; this.apply(); }
+  get #song() { return this.sounding.filter((k) => k !== 'synth'); }
 
-  /** Bring the volumes in line with the switches. */
-  apply() {
-    const now = this.sounding, song = now.some((k) => k !== 'synth');
-    // a muted synth still has to sound the notes you click on while nothing is playing
-    if (this.api) this.api.masterVolume = now.includes('synth') || !this.playing ? 1 : 0;
-    if (song && this.playing && !this.#media) this.#open();
-    if (this.playing) this.#ctx?.resume();
-    for (const [k, gain] of Object.entries(this.#gains)) gain.gain.setTargetAtTime(now.includes(k) ? 1 : 0, this.#ctx.currentTime, 0.01);
-    if (!song) this.#media?.pause();
+  /** Call from a click just before playback starts, because browsers only allow sound after one. */
+  start() {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback'; // or an iPhone on silent plays nothing
+    this.#ctx ??= new AudioContext();
+    this.#ctx.resume().catch(() => {}); // also with the recording off: it may be switched on, or added, while this plays
+    this.playing = true;
+    this.apply();
   }
 
-  #open() {
-    const { mix, stem } = this.source, ctx = new AudioContext();
-    const media = new Audio(URL.createObjectURL(toWav(stem ? [...mix, ...stem] : mix)));
-    media.preservesPitch = true;
-    const split = ctx.createChannelSplitter(4);
-    ctx.createMediaElementSource(media).connect(split);
-    (stem ? ['original', 'stem'] : ['original']).forEach((k, i) => {
-      const gain = ctx.createGain(), pair = ctx.createChannelMerger(2);
-      gain.gain.value = 0;
-      split.connect(pair, i * 2, 0); split.connect(pair, i * 2 + 1, 1);
-      pair.connect(gain).connect(ctx.destination);
-      this.#gains[k] = gain;
+  /** Bring what sounds in line with the switches. */
+  apply() {
+    // a muted synth still has to sound the notes you click on while nothing is playing
+    if (this.api) this.api.masterVolume = this.sounding.includes('synth') || !this.playing ? 1 : 0;
+    if (!this.playing || !this.#song.length) this.#stop();
+  }
+
+  #stop() {
+    if (!this.#run) return;
+    const { gain, sources } = this.#run, now = this.#ctx.currentTime;
+    gain.gain.setTargetAtTime(0, now, 0.005);
+    for (const s of sources) s.stop(now + 0.04);
+    this.#run = null;
+  }
+
+  /** The track as the browser plays it, at this speed. Only what is switched on is made, and only the last speed is kept. */
+  #buffer(track, rate) {
+    const have = this.#buffers[track];
+    if (have?.rate === rate) return have.buffer;
+    const { mix } = this.source, own = track === 'original' ? mix : this.source.stem, channels = rate === 1 ? own : stretch(own, rate, mix);
+    const buffer = this.#ctx.createBuffer(channels.length, channels[0].length, RATE);
+    // not copyToChannel, which refuses the memory shared with the worker
+    channels.forEach((c, i) => buffer.getChannelData(i).set(c));
+    this.#buffers[track] = { rate, buffer };
+    return buffer;
+  }
+
+  /** Start the switched-on tracks together, from a place in the recording (seconds). */
+  #play(tracks, rate, from) {
+    this.#stop();
+    const ctx = this.#ctx, asked = ctx.currentTime, buffers = tracks.map((k) => this.#buffer(k, rate));
+    const at = ctx.currentTime + 0.03, pos = from + (at - asked) * rate, gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(1, at + 0.01);
+    gain.connect(ctx.destination);
+    const sources = buffers.map((buffer) => {
+      const s = ctx.createBufferSource();
+      s.buffer = buffer;
+      s.connect(gain);
+      s.start(at, Math.max(0, pos / rate));
+      return s;
     });
-    this.#media = media; this.#ctx = ctx;
+    this.#run = { key: `${tracks} ${rate}`, gain, sources, at, pos, bend: 1, off: 0, seen: 0, lost: null };
   }
 
   /** Give the player the recording's own timing. */
@@ -113,17 +126,29 @@ export class Mixer {
     for (const e of [...tempos, ...others].sort((a, b) => a.tick - b.tick)) track.events.push(e);
   }
 
-  #follow({ currentTick }) {
-    const media = this.#media;
-    if (!media || !this.playing || !this.sounding.some((k) => k !== 'synth')) return;
-    const want = timeAt(this.getSheet(), currentTick), rate = this.api.playbackSpeed * pace(this.getSheet());
-    if (want === null || want < 0 || want >= this.source.mix[0].length / RATE) { media.pause(); return; }
-    const aim = want + lag(rate), off = media.currentTime - aim, now = performance.now();
-    if (media.paused || (Math.abs(off) > 0.12 && now - this.#moved > 400)) {
-      this.#moved = now;
-      media.currentTime = aim;
-      media.playbackRate = rate;
-      media.play().catch(() => {});
-    } else media.playbackRate = rate * (Math.abs(off) < 0.015 ? 1 : 1 - Math.max(-0.04, Math.min(0.04, off * 0.8)));
+  #follow({ currentTick, isSeek }) {
+    const ctx = this.#ctx, tracks = this.#song;
+    if (!ctx || !this.playing || !tracks.length) return;
+    if (ctx.state !== 'running') { ctx.resume().catch(() => {}); return; } // its clock stands still, so there is nothing to line up with
+    const want = timeAt(this.getSheet(), currentTick), rate = +(this.api.playbackSpeed * pace(this.getSheet())).toFixed(4);
+    if (want === null || want < 0 || want >= this.source.mix[0].length / RATE) { this.#stop(); return; }
+    const aim = want + LAG * rate, run = this.#run, now = ctx.currentTime;
+    if (isSeek || run?.key !== `${tracks} ${rate}`) { this.#play(tracks, rate, aim); return; }
+    if (now < run.at) return;
+    run.pos += (now - run.at) * rate * run.bend;
+    run.at = now;
+    const off = run.pos - aim;
+    if (Math.abs(off) > 0.25) { // far off for a moment is only a late report from a busy page
+      run.lost ??= now;
+      if (now - run.lost > 0.4) this.#play(tracks, rate, aim);
+      return;
+    }
+    run.lost = null;
+    // the reported position comes in steps, so only its average says how far off the recording is
+    run.off += (off - run.off) / Math.min(++run.seen, 12);
+    if (run.seen >= 6 && Math.abs(run.off) > 0.08) { this.#play(tracks, rate, aim); return; }
+    // too small a change of speed to hear as a change of pitch
+    run.bend = run.seen < 6 || Math.abs(run.off) < 0.004 ? 1 : 1 - Math.max(-0.006, Math.min(0.006, run.off * 0.3));
+    for (const s of run.sources) s.playbackRate.value = run.bend;
   }
 }
