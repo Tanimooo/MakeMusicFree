@@ -20,6 +20,17 @@ export function cleanStem(stem, loudest) {
   return level.filter((v) => v > loudest * 3e-4).length / (level.length || 1);
 }
 
+const power = (x) => x.reduce((sum, v) => sum + v * v, 1e-9) / x.length;
+/**
+ * The splitter often mistakes a piano, and electric pianos most of all, for a guitar or for "other". When one of those
+ * is far louder than what it calls piano, it goes back in. piano: [left, right], changed in place. other, guitar: in mono.
+ */
+export function refillPiano(piano, other, guitar) {
+  const level = power(toMono(piano)), found = [[other, 10], [guitar, 16]].filter(([x, times]) => power(x) > times * level);
+  for (const [x] of found) for (const side of piano) for (let i = 0; i < side.length; i++) side[i] += x[i];
+  return found.length;
+}
+
 /**
  * mix: [left, right] at 44.1 kHz. stem: the chosen instrument alone, if it has been separated.
  * vocals: the separated voice in mono, for the tune of a guitar arrangement.

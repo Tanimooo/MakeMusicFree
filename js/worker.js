@@ -1,6 +1,6 @@
 // Runs the models off the page's main thread so the page never freezes.
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
-import { transcribe } from './transcribe.js';
+import { refillPiano, transcribe } from './transcribe.js';
 import { separate } from './separate.js';
 import { fetchModel } from './models.js';
 import { toVoice } from './listen.js';
@@ -108,6 +108,7 @@ onmessage = async ({ data: { mix, instrument, full } }) => {
     if (full) {
       const groups = [[instrument]];
       if (instrument !== 'drums') groups.push(['bass', 'other', 'guitar', 'piano']);
+      if (instrument === 'piano') groups.push({ names: ['other'], mono: true }, { names: ['guitar'], mono: true });
       const wanted = [...groups, { names: ['vocals'], mono: true }];
       let first = null; // the time left is measured from the first finished piece, not from the download
       const split = await separate(mix, wanted, run, async (p) => {
@@ -121,6 +122,7 @@ onmessage = async ({ data: { mix, instrument, full } }) => {
       voice = toVoice(sung);
       if (instrument === 'guitar') [vocals] = sung; // the tune of a guitar arrangement
       [stem, harmony = null] = split;
+      if (instrument === 'piano') refillPiano(stem, split[2][0], split[3][0]);
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
     const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows }, run, report);

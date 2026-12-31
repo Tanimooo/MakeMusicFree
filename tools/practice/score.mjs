@@ -112,7 +112,8 @@ if (!isMainThread) {
     const h = createHash('sha1').update(model);
     for (const [k, [d, s]] of Object.entries(feeds)) h.update(k + s).update(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const at = path.join(workerData.said, h.digest('hex'));
-    if (fs.existsSync(at)) {
+    const keep = !model.startsWith('piano'); // too big to keep
+    if (keep && fs.existsSync(at)) {
       const b = fs.readFileSync(at), n = b.readUInt32LE(0), head = JSON.parse(b.subarray(4, 4 + n)), all = b.buffer.slice(b.byteOffset + 4 + n, b.byteOffset + b.length);
       let from = 0;
       return Object.fromEntries(head.map(([k, len]) => { const v = new Float32Array(all, from * 4, len); from += len; return [k, v]; }));
@@ -123,6 +124,7 @@ if (!isMainThread) {
     const out = Object.fromEntries(Object.entries(await sessions[model].run(x)).map(([k, v]) => [k, Float32Array.from(v.data)]));
     const head = Buffer.from(JSON.stringify(Object.entries(out).map(([k, v]) => [k, v.length]))), size = Buffer.alloc(4);
     size.writeUInt32LE(head.length);
+    if (!keep) return out;
     const part = `${at}.${process.pid}.${Math.random()}`; // renamed when whole, so a stopped run leaves nothing half written
     fs.writeFileSync(part, Buffer.concat([size, head, ...Object.values(out).map((v) => Buffer.from(v.buffer))]));
     fs.renameSync(part, at);

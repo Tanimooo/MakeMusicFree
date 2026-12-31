@@ -5,6 +5,7 @@ import { detectChords } from '../js/chords.js';
 import { drumActivations } from '../js/drums.js';
 import { guitarNotes } from '../js/guitarnet.js';
 import { frameTime, tidyNotes } from '../js/pitch.js';
+import { refillPiano } from '../js/transcribe.js';
 
 const steady = (n, gap) => Array.from({ length: n }, (_, i) => i * gap);
 const every = (n, k) => Array.from({ length: Math.ceil(n / k) }, (_, i) => i * k);
@@ -56,4 +57,13 @@ test('drums are heard the same however loud the recording is', async () => {
   const seen = async (gain) => { const all = []; await drumActivations(hit.map((v) => v * gain), async (_, { x: [d] }) => { all.push(...d); return { y: new Float32Array((d.length / 84) * 5) }; }); return all; };
   const [loud, soft] = [await seen(0.9), await seen(0.01)];
   assert.ok(loud.every((v, i) => Math.abs(v - soft[i]) < 1e-3));
+});
+
+test('a piano the splitter took for something else is put back', () => {
+  const tone = (v) => new Float32Array(1000).fill(v), piano = [tone(0.01), tone(0.01)];
+  assert.equal(refillPiano(piano, tone(0.2), tone(0.02)), 1);
+  assert.ok(Math.abs(piano[0][5] - 0.21) < 1e-6 && Math.abs(piano[1][5] - 0.21) < 1e-6);
+  const clear = [tone(0.1), tone(0.1)];
+  assert.equal(refillPiano(clear, tone(0.2), tone(0.2)), 0);
+  assert.ok(Math.abs(clear[0][5] - 0.1) < 1e-6);
 });
