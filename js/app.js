@@ -108,6 +108,7 @@ $('sample').addEventListener('click', async () => {
 // iPads say they are Macs, but no Mac has a touch screen
 const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const small = apple || /Android/.test(navigator.userAgent); // phones and tablets: little memory
+$('patience').hidden = small; // phones have too little memory for the second splitter
 /** A phone that locks itself stops the work, so keep the screen on until the song is written out. */
 let awake = null;
 async function stayAwake() {
@@ -164,7 +165,7 @@ $('form').addEventListener('submit', (e) => {
       }, 60);
     }
   };
-  worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full'), apple, small });
+  worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full'), patient: !!data.get('patient'), apple, small });
   stayAwake();
   remember(true);
 });
@@ -207,7 +208,8 @@ function about() {
     strum: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: the song's chords, picked where it is quiet and strummed where it is loud.`,
     recorded: sheet.instrument === 'guitar' ? few && `${few}these are leftovers of the other instruments. "Tune and chords" will play better.` : few && `${few}this is what the other instruments play, written for ${sheet.instrument}.`,
   }[result ? sheet.part ?? 'recorded' : ''];
-  return [from, sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.'].filter(Boolean).join(' ');
+  const more = result?.rushed && `Missing something? Choose "Take your time" before writing it out, and it listens again for just the ${sheet.instrument}.`;
+  return [from, more, sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.'].filter(Boolean).join(' ');
 }
 
 function draw() {

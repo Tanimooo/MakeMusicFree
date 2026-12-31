@@ -67,6 +67,8 @@ fieldset { display: flex; flex-wrap: wrap; gap: 10px; border: 0; margin: 18px 0 
 legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
 fieldset input:checked + .key { translate: 3px 3px; box-shadow: none; background: var(--lime); }
 fieldset input:focus-visible + .key { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+#patience p { flex: 1 1 100%; max-width: 60ch; margin: 2px 0 0; font-size: 0.9rem; }
+#form:is(:has([name=full][value=""]:checked), :has([value=drums]:checked)) #patience { display: none; }
 .instruments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .instruments .key { display: grid; justify-items: center; gap: 4px; padding: 8px 6px; }
 .instruments svg { width: 100%; height: clamp(54px, 9vh, 84px); }

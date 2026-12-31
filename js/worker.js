@@ -2,6 +2,7 @@
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 import { refillPiano, transcribe } from './transcribe.js';
 import { separate } from './separate.js';
+import { findAlone } from './guitarsplit.js';
 import { fetchModel, saveModel } from './models.js';
 import { drop } from './dsp.js';
 import { toVoice } from './listen.js';
@@ -19,6 +20,7 @@ const MODELS = {
   drums: { url: here + 'models/drums.onnx', mb: 1 },
   // the steps are ours (see tools/slim_splitter.py), the weights are read from the published file
   splitter: { url: here + 'models/splitter.onnx?v=2', mb: 1, gpu: true, weights: SPLITTER, lean: { url: here + 'models/splitter-lean.onnx', mb: 1, weights: SPLITTER } },
+  'guitar-splitter': { url: here + 'models/guitar-splitter.onnx', mb: 27, gpu: true, check: true }, // see tools/guitar_splitter.py
 };
 ort.env.wasm.wasmPaths = here + 'vendor/ort/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
@@ -81,17 +83,18 @@ const close = (a, b) => {
   return off <= 1e-3 * level; // about 3%; also false when a value is not a number
 };
 
-async function run(name, feeds) {
+/** wanted: the names of the outputs to work out, if not all of them. */
+async function run(name, feeds, wanted) {
   const { lib, s } = await (sessions[name] ??= session(name)), plain = {};
   const began = performance.now();
   try {
-    for (const [k, t] of Object.entries(await s.run(inputs(lib, feeds)))) plain[k] = t.data;
+    for (const [k, t] of Object.entries(await s.run(inputs(lib, feeds), ...(wanted ? [wanted] : [])))) plain[k] = t.data;
     // the first run also prepares the card; after that, a slow card is worse than the processor
     const took = (performance.now() - began) / 1000;
     if (lib === ort) return plain;
     if (took > (warm.has(name) ? 10 : 60)) await toProcessor(name);
     else if (MODELS[name].check && !warm.has(name)) { // compare the first results with the processor's
-      const { s: careful } = await session(name, false), right = await careful.run(inputs(ort, feeds));
+      const { s: careful } = await session(name, false), right = await careful.run(inputs(ort, feeds), ...(wanted ? [wanted] : []));
       if (Object.keys(plain).every((k) => close(plain[k], right[k].data))) await careful.release();
       else {
         await toProcessor(name);
@@ -103,7 +106,7 @@ async function run(name, feeds) {
   } catch (e) {
     if (!(await toProcessor(name))) throw e;
     console.warn('The graphics card gave up, so the processor takes over', e);
-    return run(name, feeds);
+    return run(name, feeds, wanted);
   }
   return plain;
 }
@@ -114,13 +117,38 @@ async function free(name) {
   await s?.s.release();
 }
 
-onmessage = async ({ data: { mix, instrument, full, apple, small } }) => {
+const timeLeft = (s) => `about ${s > 90 ? `${Math.round(s / 60)} min` : `${Math.ceil(s)} s`} left`;
+const PATIENCE = 150; // seconds
+
+/**
+ * The guitar or piano alone, from a splitter that is better at just those. It is slow without a graphics card, so when it
+ * would take more than PATIENCE it gives up (null), unless the person chose to wait.
+ */
+async function listenAgain(mix, instrument, patient) {
+  const name = 'guitar-splitter';
+  try {
+    await (sessions[name] ??= session(name));
+    let at = performance.now(), pieces = 0;
+    return await findAlone(mix, instrument, run, async (p) => {
+      const now = performance.now(), left = (((now - at) / 1000) * ++pieces * (1 - p)) / p, using = await engine(name);
+      at = now;
+      if (using === 'processor' && !patient && left > PATIENCE) return false;
+      report(1, `Listening again for just the ${instrument}, using your ${using} (${timeLeft(left)})`, p);
+      return true;
+    });
+  } catch (e) {
+    console.warn('The second splitter did not work, so the first one has to do', e); // no connection, or too little memory
+    return null;
+  } finally { await free(name).catch(() => {}); }
+}
+
+onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) => {
   // On iPhones and iPads the graphics card version of ONNX Runtime takes gigabytes just to start, and the page gets closed
   // (https://bugs.webkit.org/show_bug.cgi?id=304810).
   if (apple) gpuWorks = false;
   lean = small;
   try {
-    let stem = null, harmony = null, vocals = null, voice = null; // voice is for the lyrics, if someone asks for them later
+    let rushed = false, stem = null, harmony = null, vocals = null, voice = null; // voice is for the lyrics, if someone asks for them later
     step = full ? 1 : 2;
     if (lean) await saveModel(MODELS.beats.lean.weights, say);
     if (full) {
@@ -133,7 +161,7 @@ onmessage = async ({ data: { mix, instrument, full, apple, small } }) => {
         const using = await engine('splitter');
         first ??= { at: performance.now(), p };
         const left = p > first.p ? ((performance.now() - first.at) / 1000) * ((1 - p) / (p - first.p)) : null;
-        report(1, `Splitting the song into instruments, using your ${using}${left ? ` (about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.ceil(left)} s`} left)` : ''}`, p);
+        report(1, `Splitting the song into instruments, using your ${using}${left ? ` (${timeLeft(left)})` : ''}`, p);
       }, () => toProcessor('splitter'));
       await free('splitter');
       const sung = split.pop();
@@ -144,11 +172,13 @@ onmessage = async ({ data: { mix, instrument, full, apple, small } }) => {
         refillPiano(stem, split[2][0], split[3][0]);
         drop(split[2][0], split[3][0]);
       }
+      const better = instrument === 'drums' || lean ? null : await listenAgain(mix, instrument, patient); // too much for a phone
+      if (better) { drop(...stem); stem = better; } else rushed = instrument !== 'drums' && !lean && !patient;
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
     const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows }, run, report);
     // the stem goes along so the page can play it on its own
-    postMessage({ type: 'done', result, stem, voice }, [...(stem ?? []), ...(voice ? [voice] : [])].map((c) => c.buffer));
+    postMessage({ type: 'done', result: { ...result, rushed }, stem, voice }, [...(stem ?? []), ...(voice ? [voice] : [])].map((c) => c.buffer));
   } catch (e) {
     console.error(e);
     postMessage({ type: 'error', message: e?.message ?? String(e) });
