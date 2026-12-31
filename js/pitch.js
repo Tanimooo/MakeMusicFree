@@ -1,4 +1,6 @@
 // Note detection for any pitched instrument with Spotify's Basic Pitch model.
+import { drop } from './dsp.js';
+
 const N = 43844, HOP = 256, OVERLAP = 30, FRAMES = 172, KEYS = 88, LOW = 21;
 
 export async function pitchActivations(x22, run, progress = () => {}) {
@@ -22,6 +24,7 @@ export async function pitchActivations(x22, run, progress = () => {}) {
         dst.set(src.subarray(at, at + keep * KEYS), (w + b) * keep * KEYS);
       }
     }
+    drop(buf, ...Object.values(out));
     progress((w + n) / windows);
   }
   return { note: note.subarray(0, T * KEYS), onset: onset.subarray(0, T * KEYS), T };
@@ -35,7 +38,7 @@ export function decodeNotes({ note, onset, T }, { onsetT = 0.5, frameT = 0.3, mi
   const lo = low - LOW, hi = high - LOW;
   const at = (t, k) => t * KEYS + k;
   // sudden rises in a key's level count as onsets too
-  const on = Float32Array.from(onset), diff = new Float32Array(T * KEYS);
+  const on = onset.slice(), diff = new Float32Array(T * KEYS);
   let maxOn = 0, maxDiff = 0;
   for (let t = 0; t < T; t++) for (let k = lo; k <= hi; k++) {
     const i = at(t, k);
@@ -73,7 +76,7 @@ export function decodeNotes({ note, onset, T }, { onsetT = 0.5, frameT = 0.3, mi
   // then sustained notes that had no clear onset
   const rest = [];
   for (let i = 0; i < left.length; i++) if (left[i] > frameT) rest.push(i);
-  const level = Float32Array.from(left);
+  const level = left.slice();
   rest.sort((a, b) => level[b] - level[a]);
   for (const i of rest) {
     if (left[i] <= frameT) continue;
@@ -91,6 +94,7 @@ export function decodeNotes({ note, onset, T }, { onsetT = 0.5, frameT = 0.3, mi
     const b = walk(1), a = walk(-1);
     if (b - a > minLen) add(a, b, k, null);
   }
+  drop(on, diff, left, level);
   return notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
 }
 

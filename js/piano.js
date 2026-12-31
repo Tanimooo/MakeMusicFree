@@ -1,5 +1,5 @@
 // Piano transcription with the Transkun model (a transformer plus a best-path search over note intervals).
-import { FFT, melBank } from './dsp.js';
+import { FFT, drop, melBank } from './dsp.js';
 
 const SR = 44100, HOP = 1024, WIN = 4096, T = 691, MELS = 229, WINS = 6, SYM = 90;
 const SEG = 16 * SR, PAD = 8 * SR, STEP = Math.ceil(PAD / HOP) * HOP;
@@ -78,7 +78,7 @@ export async function pianoNotes(mono44, windows, run, progress = () => {}) {
       progress(Math.min(1, (i + STEP) / total));
       continue;
     }
-    const { score, diag, ctx } = await run('piano', { feat: [features(x, windows, bank, fft), [1, T, MELS, WINS]] });
+    const feat = features(x, windows, bank, fft), { score, diag, ctx } = await run('piano', { feat: [feat, [1, T, MELS, WINS]] });
     const D = ctx.length / (SYM * T), found = [];
     const nextFrom = new Array(SYM).fill(0);
     for (let k = 0; k < SYM; k++) for (const [p, e] of bestPath(score, diag, k, from[k])) found.push({ k, p, e, fit: p === e ? diag[k * T + p] : score[(k * T + e) * T + p] });
@@ -105,6 +105,7 @@ export async function pianoNotes(mono44, windows, run, progress = () => {}) {
         } else if (on) list.push(note);
       });
     }
+    drop(feat, score, diag, ctx);
     from = nextFrom;
     progress(Math.min(1, (i + STEP) / total));
   }

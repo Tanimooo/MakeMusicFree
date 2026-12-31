@@ -1,5 +1,5 @@
 // Splits a full song into instruments with Demucs (htdemucs_6s), in overlapping 7.8 second pieces.
-import { FFT } from './dsp.js';
+import { FFT, drop } from './dsp.js';
 
 const SEG = 343980, STEP = Math.floor(SEG * 0.75);
 export const STEMS = ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'];
@@ -47,8 +47,8 @@ export function sound(names, spectra, waves) {
     re.fill(0); im.fill(0);
     for (let k = 0; k < BINS; k++) {
       let lr = 0, li = 0, rr = 0, ri = 0;
-      for (const s of stems) {
-        const o = s * 4 * size + k * FRAMES + f;
+      for (let n = 0; n < stems.length; n++) { // for...of makes throwaway objects, gigabytes of them over a song
+        const o = stems[n] * 4 * size + k * FRAMES + f;
         lr += spectra[o]; li += spectra[o + size]; rr += spectra[o + 2 * size]; ri += spectra[o + 3 * size];
       }
       if (k === 0) { li = 0; ri = 0; }
@@ -73,6 +73,7 @@ function addsUp(x, { spectra, waves }) {
   const all = sound(STEMS, spectra, waves);
   let off = 0, level = 0;
   for (let i = 0; i < x.length; i++) { off += (x[i] - all[i]) ** 2; level += x[i] ** 2; }
+  drop(all);
   return off <= 0.25 * level + 1; // also false when a value is not a number
 }
 
@@ -88,7 +89,7 @@ export async function separate([L, R], groups, run, progress = () => {}, fallBac
   mean /= n;
   for (let i = 0; i < n; i++) sq += ((L[i] + R[i]) / 2 - mean) ** 2;
   const std = Math.sqrt(sq / n) + 1e-8;
-  const out = sides.map((k) => Array.from({ length: k }, () => new Float32Array(n))), total = new Float32Array(n);
+  const out = sides.map((k) => Array.from({ length: k }, () => new Float32Array(n)));
   const weight = Float32Array.from({ length: SEG }, (_, i) => Math.min(i + 1, SEG - i) / (SEG / 2));
   const count = Math.max(1, Math.ceil((n - SEG) / STEP) + 1);
   for (let c = 0; c < count; c++) {
@@ -96,17 +97,26 @@ export async function separate([L, R], groups, run, progress = () => {}, fallBac
     for (let i = 0; i < len; i++) { x[i] = (L[s + i] - mean) / std; x[SEG + i] = (R[s + i] - mean) / std; }
     const feeds = { mix: [x, [1, 2, SEG]], spec: [spectrum(x), [1, 4, BINS, FRAMES]] };
     let heard = await run('splitter', feeds);
-    if (!addsUp(x, heard) && (await fallBack())) heard = await run('splitter', feeds);
+    if (!addsUp(x, heard) && (await fallBack())) {
+      drop(heard.spectra, heard.waves);
+      heard = await run('splitter', feeds);
+    }
     wanted.forEach((names, w) => {
       const part = sound(names, heard.spectra, heard.waves), share = sides[w] / 2;
       for (let ch = 0; ch < 2; ch++) {
         const o = ch * SEG, dst = out[w][ch % sides[w]];
         for (let i = 0; i < len; i++) dst[s + i] += part[o + i] * weight[i] * share;
       }
+      drop(part);
     });
-    for (let i = 0; i < len; i++) total[s + i] += weight[i];
+    drop(x, feeds.spec[0], heard.spectra, heard.waves);
     await progress((c + 1) / count);
   }
-  for (const pair of out) for (const ch of pair) for (let i = 0; i < n; i++) ch[i] = (ch[i] / total[i]) * std;
+  const all = out.flat(); // again no for...of
+  for (let i = 0; i < n; i++) { // pieces overlap, so divide by how much they add up to here
+    let total = 0;
+    for (let c = Math.min(count - 1, Math.floor(i / STEP)); c >= 0 && i - c * STEP < SEG; c--) total += weight[i - c * STEP];
+    for (let k = 0; k < all.length; k++) all[k][i] = (all[k][i] / total) * std;
+  }
   return out;
 }

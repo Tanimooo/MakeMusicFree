@@ -18,7 +18,10 @@ export function toVoice(channels) {
   for (let i = 0; i < out.length; i++) {
     const s = Math.floor(i * ratio + 1e-9) - R, w = filters[i % PHASES];
     let v = 0;
-    for (const x of channels) for (let k = Math.max(0, -s); k < taps && s + k < n; k++) v += x[s + k] * w[k];
+    for (let c = 0; c < channels.length; c++) { // not for...of: throwaway objects for every sample fill a phone's memory
+      const x = channels[c];
+      for (let k = Math.max(0, -s); k < taps && s + k < n; k++) v += x[s + k] * w[k];
+    }
     out[i] = v;
   }
   return out;

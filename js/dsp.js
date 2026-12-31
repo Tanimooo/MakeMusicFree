@@ -127,3 +127,8 @@ export function halveRate(x) {
   }
   return out;
 }
+
+/** Give back the memory of arrays nobody needs any more. Safari can take minutes to notice by itself, and a phone runs out long before. */
+export function drop(...arrays) {
+  for (const { buffer } of arrays) if (buffer instanceof ArrayBuffer && !buffer.detached) buffer.transfer?.(0);
+}
