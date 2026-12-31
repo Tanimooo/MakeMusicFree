@@ -7,6 +7,7 @@ import { detectChords } from './chords.js';
 import { drumActivations, drumNotes } from './drums.js';
 import { pianoNotes } from './piano.js';
 import { steadyBeats } from './steady.js';
+import { hitsOf } from './rhythm.js';
 
 const BLOCK = 22050; // half a second
 const loudness = (x) => Array.from({ length: Math.ceil(x.length / BLOCK) }, (_, b) => {
@@ -83,6 +84,10 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   // what js/arrange.js needs to write a guitar part from the whole song
   heard.backing = rest ? decodeNotes(forChords, { low: 38, high: 88 }) : notes;
   heard.tune = vocals ? decodeNotes(await listen(vocals, 3, 'Working out the tune'), { low: 38, high: 84 }) : [];
+  // what is left of the song without the band and the voice is the drums
+  const kit = rest && vocals ? mono.map((v, i) => v - rest[i] - vocals[i]) : null;
+  heard.hits = hitsOf(forChords, kit, beats);
+  if (kit) drop(kit);
   heard.level = beats.slice(1).map((end, b) => {
     const part = mono.subarray(Math.round(Math.max(0, beats[b]) * 44100), Math.round(end * 44100));
     return Math.round(10 * Math.log10(part.reduce((acc, v) => acc + v * v, 0) / (part.length || 1) + 1e-9));

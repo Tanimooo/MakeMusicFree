@@ -1,5 +1,6 @@
 // How to strum a song: one bar of strokes, two to a beat. A stroke is 'D' or 'U' when it is hard, 'd' or 'u' when it
-// is soft, and '' for none. Which half beats get a stroke comes from where the guitar plays, and which ones are hard
+// is soft, and '' for none. Which half beats get a stroke comes from where the guitar plays, or from the rhythm of the
+// whole song when the part is an arrangement, and which ones are hard
 // from how loud the recording is there. Down on the beat and up in between is how nearly everyone strums; it can't be heard.
 import { BEAT } from './score.js';
 
@@ -45,6 +46,7 @@ function played(sheet, n) {
 
 /** The rhythm as true/false per half beat. */
 function rhythm(sheet, n) {
+  if (sheet.groove?.length === n) return { hit: sheet.groove.map((v, i) => i === 0 || v >= 0.5), from: 'song' };
   const share = played(sheet, n), common = (COMMON[sheet.perBar] ?? [plain(n), 'x'.repeat(n)]).map((p) => [...p].map((c) => c === 'x'));
   // two strokes a beat get too quick to play all the way through
   const able = common.filter((p) => sheet.tempo <= 150 || p.filter(Boolean).length <= n * 0.65);
@@ -70,7 +72,7 @@ function accents(sheet, hit) {
   return { hard: lean.length ? lean : [0], heard: false };
 }
 
-/** { slots, from, loud }. from: 'yours' (set by a person), 'heard', 'fits' or 'usual'. loud: whether the hard strokes come from the recording. */
+/** { slots, from, loud }. from: 'yours' (set by a person), 'song', 'heard', 'fits' or 'usual'. loud: whether the hard strokes come from the recording. */
 export function strumOf(sheet) {
   const n = sheet.perBar * 2;
   if (sheet.strum?.length === n) return { slots: sheet.strum, from: 'yours', loud: false };

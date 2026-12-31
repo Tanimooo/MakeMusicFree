@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { holdable } from '../js/arrange.js';
+import { hitsOf, patterns } from '../js/rhythm.js';
+import { strumOf } from '../js/strum.js';
 import { steadyBeats } from '../js/steady.js';
 import { SCRAPS, guitarShare, makeSheet, writeSheet, BEAT, TUNINGS } from '../js/score.js';
 import { simplified } from '../js/simplify.js';
@@ -93,4 +95,43 @@ test('scraps of a piano in the guitar track are not taken for a guitar', () => {
   assert.ok(guitarShare(real) > 0.9);
   assert.equal(makeSheet(real).part, 'recorded');
   assert.equal(makeSheet({ ...piano, split: false }).part, 'recorded'); // someone's own recording of only a guitar
+});
+
+// hits for 16 bars: the band leans on 1, the and of 2, and 4
+const HITS = Array.from({ length: 16 }, () => [1, 0, 0.1, 0, 0.3, 0, 0.9, 0.1, 0.2, 0, 0.1, 0, 0.8, 0, 0.1, 0]).flat();
+
+test('the strumming follows the rhythm of the song, and survives saving', () => {
+  const sheet = makeSheet(heard({ hits: HITS }), { part: 'strum' }), loud = sheet.voices[0].filter((e) => e.stroke);
+  const places = new Set(loud.map((e) => e.t % 48));
+  assert.ok([0, 18, 36].every((t) => places.has(t)) && places.size <= 5, [...places].join(' '));
+  assert.ok(loud.filter((e) => e.t % 48 === 18).every((e) => /u/i.test(e.stroke)), 'up between the beats');
+  assert.ok(loud.every((e) => holdable(e.n)));
+  assert.equal(strumOf(sheet).from, 'song');
+  assert.deepEqual(readSong(writeSong(sheet)).sheet.groove, sheet.groove);
+  for (const part of ['tune', 'strum']) writeSheet(makeSheet(heard({ hits: HITS }), { part }));
+  assert.equal(makeSheet(heard({ hits: HITS }), { part: 'recorded' }).groove, undefined);
+});
+
+test('a strumming hand is never asked for too much, or left waiting', () => {
+  const busy = new Array(16 * 16).fill(1), still = HITS.map((v, i) => (i % 16 ? 0 : 1)), loud = new Array(16).fill(null);
+  for (const beatSeconds of [0.35, 0.5, 0.8, 1.1]) for (const hits of [busy, still, HITS]) {
+    const rows = patterns(hits, { bars: 16, perBar: 4, from: 0, loud, beatSeconds });
+    assert.equal(rows.length, 16);
+    for (const row of rows) {
+      const gaps = row.map((s, i) => ((row[i + 1]?.at ?? 16) - s.at) * beatSeconds / 4);
+      assert.equal(row[0].at, 0);
+      assert.ok(Math.min(...gaps) >= 0.17, `${beatSeconds}: ${gaps}`);
+      assert.ok(Math.max(...gaps) <= Math.max(0.9, 1.5 * beatSeconds) + 0.01, `${beatSeconds}: ${gaps}`);
+      assert.ok(row.length <= Math.max(5, 4 * beatSeconds * 3.3));
+    }
+  }
+  assert.equal(patterns([], { bars: 4, perBar: 4, from: 0, loud, beatSeconds: 0.5 }), null);
+});
+
+test('drum hits are found on the right quarter of the beat', () => {
+  const beats = Array.from({ length: 9 }, (_, i) => i * 0.5), drums = new Float32Array(4.2 * 44100);
+  for (let b = 0; b < 8; b++) for (let i = 0; i < 3000; i++) drums[Math.round((b + 0.5) * 22050) + i] = Math.sin(i / 5) * Math.exp(-i / 800);
+  const hits = hitsOf({ onset: new Float32Array(88 * 300), T: 300 }, drums, beats);
+  assert.equal(hits.length, 32);
+  hits.forEach((v, i) => assert.ok(i % 4 === 2 ? v > 0.25 : v < 0.1, `${i}: ${v}`));
 });

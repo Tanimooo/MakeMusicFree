@@ -131,23 +131,23 @@ function choosePath(columns, beatSeconds) {
 // ------------------------------------------------------------------ the whole part
 
 /** Which bars are loud: the song's own loud and quiet, or null for a song that stays level. */
-function loudBars(level, bars, perBar, from) {
+export function loudBars(level, bars, perBar, from) {
   const bar = Array.from({ length: bars }, (_, b) => { const v = level.slice(Math.max(0, from + b * perBar), Math.max(0, from + (b + 1) * perBar)); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : -90; });
   const smooth = bar.map((_, b) => { const near = bar.slice(Math.max(0, b - 1), b + 2); return near.reduce((x, y) => x + y, 0) / near.length; });
   const sorted = [...smooth].sort((a, b) => a - b), lo = sorted[Math.floor(bars * 0.15)], hi = sorted[Math.floor(bars * 0.9)];
   return smooth.map((v) => (hi - lo < 4 ? null : v > (lo + hi) / 2));
 }
 
+/** For a song whose rhythm was not measured. */
 const STRUM = { 2: 'D.DU', 3: 'D.DUDU', 4: 'D.DU.UDU', 6: 'D.D.DUD.D.DU' };
 
 /**
- * heard: { tune, backing, level } from transcribe(). chords: [{ t, end, chord }] with chord { root, type } or null, in ticks.
+ * heard: { tune, backing } from transcribe(), loud from loudBars() and strokes from patterns() in rhythm.js. chords: [{ t, end, chord }] with chord { root, type } or null, in ticks.
  * style: 'tune' (tune and chords) or 'strum' (chords to sing over). Returns [{ t, end, notes: [{ s, f, c }], stroke? }].
  */
-export function arrange({ tune = [], backing = [], level = [] }, { exact, beatSeconds, perBar, from, split, bars, chords, tuning, capo, strings, scale, style }) {
+export function arrange({ tune = [], backing = [], level = [], strokes = null, loud }, { exact, beatSeconds, perBar, bars, chords, tuning, capo, strings, scale, style }) {
   const barTicks = perBar * BEAT, stop = bars * barTicks;
   const fill = beatSeconds >= 0.55 ? BEAT / 2 : BEAT; // how often the hand keeps the pulse going
-  const loud = loudBars(level, bars, perBar / split, from);
   const chordAt = (t) => chords.find((c) => c.t <= t && t < c.end)?.chord ?? null;
   const shapes = new Map(), shapesOf = (chord) => {
     const key = `${chord.root} ${chord.type}`;
@@ -177,28 +177,36 @@ export function arrange({ tune = [], backing = [], level = [] }, { exact, beatSe
   };
   const PICK = [0, 2, 1, 3]; // which string of the shape comes next, counted from the bass up
   const starts = new Set(chords.filter((c) => c.chord).map((c) => c.t));
+  let turn = 0; // picked notes since the last bass note
   const pattern = [...((beatSeconds > 0.4 && STRUM[perBar]) || 'D.'.repeat(perBar))]; // only down strokes in a fast song
+
+  const QUARTER = BEAT / 4, swung = strokes?.map((bar) => new Map(bar.map((s) => [s.at * QUARTER, s])));
+  const strokeAt = (t) => swung?.[Math.floor(t / barTicks)]?.get(t % barTicks);
+  // the pulse under the tune, and the picking: where the band plays, or evenly when that is not known
+  const pulse = (t) => (swung ? !!strokeAt(t) : t % fill === 0);
 
   for (let t = 0; t < stop; t += 1) {
     const inBar = t % barTicks, bar = Math.floor(t / barTicks), note = tuneAt.get(t), chord = chordAt(t), change = starts.has(t);
     const strong = inBar === 0 || change || (perBar % 2 === 0 && inBar === barTicks / 2);
     if (style === 'strum') {
       if (!chord) continue;
-      const quiet = loud[bar] === false, slot = t % (BEAT / 2) === 0 ? pattern[inBar / (BEAT / 2)] : '.';
-      if (quiet ? t % fill && !change : slot === '.' && !change) continue;
+      const quiet = loud[bar] === false, own = strokeAt(t);
+      const slot = swung ? (own ? (own.up ? 'U' : 'D') : '.') : t % (BEAT / 2) === 0 ? pattern[inBar / (BEAT / 2)] : '.';
+      if (inBar === 0) turn = 0;
+      if (quiet ? !pulse(t) && !change && !strong : slot === '.' && !change) continue;
       const shape = shapesOf(chord)[0]?.flatMap((f, s) => (f === null ? [] : [{ s, f, c: 0.7 }]));
       if (!shape) continue;
-      if (!quiet) { const up = slot === 'U' && !change; columns.push({ t, notes: up ? shape.slice(-4) : shape, stroke: up ? 'u' : strong ? 'D' : 'd' }); continue; }
-      const k = Math.round((strong ? 0 : inBar % (barTicks / 2)) / fill), upper = shape.slice(-3);
+      if (!quiet) { const up = slot === 'U' && !change; columns.push({ t, notes: up ? shape.slice(-4) : shape, stroke: (own ? own.hard : strong) ? (up ? 'U' : 'D') : up ? 'u' : 'd' }); continue; }
+      const k = strong ? turn = 0 : ++turn, upper = shape.slice(-3);
       columns.push({ t, notes: strong ? [{ ...shape[0], c: 0.9 }, ...(change || !inBar ? [upper.at(-1)] : [])] : [upper[Math.max(0, k - 1) % 3]] });
       continue;
     }
     if (note) {
       const parts = strong ? (loud[bar] ? 4 : 2) : t % BEAT === 0 ? 1 : 0;
       push(t, note.pitch, parts, strong);
-    } else if (chord && (strong || t % fill === 0)) {
+    } else if (chord && (strong || pulse(t))) {
       // keep the pulse under long notes, but stay out of the way of a quick tune
-      const near = [...Array(fill).keys()].some((k) => k && (tuneAt.has(t + k) || tuneAt.has(t - k)));
+      const near = [...Array(swung ? BEAT / 4 + 1 : fill).keys()].some((k) => k && (tuneAt.has(t + k) || tuneAt.has(t - k)));
       if (near && !strong) continue;
       const held = shapesOf(chord)[0]?.flatMap((f, s) => (f === null ? [] : [{ s, f }]));
       if (!held) continue;
@@ -208,7 +216,7 @@ export function arrange({ tune = [], backing = [], level = [] }, { exact, beatSe
       const pick = (n, c) => ({ ...n, c });
       const notes = strong ? [pick(room[0], 0.8), ...(ring ? [] : room.slice(loud[bar] ? 1 : -2).filter((n) => n !== room[0]).map((n) => pick(n, 0.5)))]
         : loud[bar] && t % BEAT === 0 ? room.slice(-3).map((n) => pick(n, 0.4))
-          : [pick(room[Math.min(room.length - 1, 1 + PICK[Math.round((inBar % (barTicks / 2)) / fill) % 4])], 0.35)];
+          : [pick(room[Math.min(room.length - 1, 1 + PICK[Math.floor((inBar % (barTicks / 2)) / fill) % 4])], 0.35)];
       columns.push({ t, options: [{ notes, hand: handOf(held), cost: 0, shape: 0 }], chord: `${chord.root}${chord.type}` });
     }
   }

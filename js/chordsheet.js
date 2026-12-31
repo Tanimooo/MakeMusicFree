@@ -55,7 +55,7 @@ const used = (sheet) => [...new Set(sheet.chords.map((c) => c.name).filter(Boole
 /** What to say about the strum. */
 export function strumNote(sheet, { from, loud }) {
   if (from === 'yours') return 'Your own strum.';
-  const start = { heard: 'Our suggestion. It follows where the guitar lands in this song.', fits: 'Our suggestion. The guitar moves around a lot here, so this is the common strum that sits closest to it.', usual: `Our suggestion, a common strum for ${sheet.perBar} beats at ${sheet.tempo} BPM.` }[from];
+  const start = { song: 'Our suggestion. It follows the rhythm of the drums and the band in this song.', heard: 'Our suggestion. It follows where the guitar lands in this song.', fits: 'Our suggestion. The guitar moves around a lot here, so this is the common strum that sits closest to it.', usual: `Our suggestion, a common strum for ${sheet.perBar} beats at ${sheet.tempo} BPM.` }[from];
   return `${start} ${loud ? 'The hard ones are where the recording hits harder.' : 'The hard ones are where people usually lean in.'}`;
 }
 const counts = (sheet) => Array.from({ length: sheet.perBar * 2 }, (_, i) => (i % 2 ? '&' : `${i / 2 + 1}`));
