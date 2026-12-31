@@ -9,6 +9,8 @@ import { dropHidden, hiddenNotes, simplified } from './simplify.js';
 import { chartPages, followChart, hasWords, showChart } from './chordsheet.js';
 import { openPicker, savedShape, sounding, strum, useChord } from './chordpicker.js';
 import { SongError, readSong, sameLength, writeSong } from './songfile.js';
+import { spell } from './chords.js';
+import { placeChart, readChart, suits } from './chart.js';
 import { drawPages, printPages, save, toPdf, toPhotos } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -170,8 +172,9 @@ $('form').addEventListener('submit', (e) => {
   remember(true);
 });
 
-function fromRecording() {
-  const made = makeSheet(result, { title: sheet && result.name === result.shown ? sheet.title : result.name, tuning: $('tuning').value, detail: $('detail').value, capo: $('capo').value, ...(result.instrument === 'guitar' && { part: $('part').value }) });
+/** Writes the sheet from what was heard. chart: the pasted chords to build it around, if any. */
+function fromRecording(chart = sheet?.pasted ? result.chart : null) {
+  const made = makeSheet(result, { title: sheet && result.name === result.shown ? sheet.title : result.name, tuning: $('tuning').value, detail: $('detail').value, capo: $('capo').value, ...(result.instrument === 'guitar' && { part: $('part').value }), given: chart?.chords });
   if (made) made.recording = { name: result.name, seconds: result.seconds };
   return made;
 }
@@ -209,8 +212,9 @@ function about() {
     strum: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: the song's chords, picked where it is quiet and strummed where it is loud.`,
     recorded: sheet.instrument === 'guitar' ? guitar < 0.6 && `The guitar only plays in about ${Math.round(guitar * 10) * 10}% of this song, so there are gaps. "Tune and chords" fills the whole song.` : few && `${few}this is what the other instruments play, written for ${sheet.instrument}.`,
   }[result ? sheet.part ?? 'recorded' : ''];
+  const pasted = sheet.pasted && 'The chords are the ones you pasted in.';
   const more = result?.rushed && `Missing something? Choose "Take your time" before writing it out, and it listens again for just the ${sheet.instrument}.`;
-  return [from, more, sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.'].filter(Boolean).join(' ');
+  return [from, pasted, more, sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.'].filter(Boolean).join(' ');
 }
 
 function draw() {
@@ -484,16 +488,58 @@ new ResizeObserver(([{ contentRect: { width } }]) => { if (width !== titleWidth)
 document.fonts.addEventListener('loadingdone', fitTitle);
 $('tempo').addEventListener('change', () => change((s) => { s.tempo = Math.max(30, Math.min(300, Math.round(+$('tempo').value) || s.tempo)); }));
 $('view').addEventListener('change', () => { selected = null; if ($('view').value === 'held') setEditing(false); draw(); });
-for (const id of ['part', 'detail', 'tuning', 'capo']) $(id).addEventListener('change', () => {
-  const next = fromRecording();
-  if (!next) { $('note').textContent = 'No notes are left with that setting. Try another.'; if (sheet.part) $('part').value = sheet.part; return; }
+/** Writes the song out again from the recording. False when that leaves nothing. */
+function rewrite(chart) {
+  const next = fromRecording(chart);
+  if (!next) return false;
   const had = edited;
   selected = null;
-  change((s) => { Object.assign(s, next, s.lyrics && { lyrics: moveLyrics(s, next) }); });
-  $('note').textContent = about();
-  if (had) $('note').textContent = 'This was written out again from the recording, without your edits. Undo brings them back.';
+  change((s) => { delete s.pasted; Object.assign(s, next, s.lyrics && { lyrics: moveLyrics(s, next) }); });
+  $('note').textContent = had ? 'This was written out again from the recording, without your edits. Undo brings them back.' : about();
   edited = false;
+  return true;
+}
+for (const id of ['part', 'detail', 'tuning', 'capo']) $(id).addEventListener('change', () => {
+  if (!rewrite()) { $('note').textContent = 'No notes are left with that setting. Try another.'; if (sheet.part) $('part').value = sheet.part; }
 });
+
+// ------------------------------------------------------------------ chords someone trusts more than ours
+
+const POOR = 0.65; // share of the beats where the pasted chord fits what was heard
+const sayChart = (text) => { $('chart-error').textContent = text; $('chart-error').hidden = !text; };
+const chordNames = (list) => [...new Set(list.map((c) => spell(c, 0)))].join(', ');
+/** Says what was understood while someone types or pastes. */
+function readPasted() {
+  const chart = readChart($('chart-text').value), all = chart.lines.flatMap((l) => l.chords);
+  $('chart-found').textContent = all.length ? `Got ${all.length} chord${all.length > 1 ? 's' : ''}: ${chordNames(all)}${chart.capo ? `. Capo on fret ${chart.capo}` : ''}` : '';
+  sayChart('');
+  return all.length ? chart : null;
+}
+$('own-chords').addEventListener('click', () => {
+  $('chart-text').value = result.chart?.text ?? '';
+  readPasted();
+  $('chart-drop').hidden = !sheet.pasted;
+  $('chart-warning').hidden = !edited;
+  $('chord-paste').showModal();
+});
+$('chart-text').addEventListener('input', readPasted);
+$('chart-use').addEventListener('click', () => {
+  const chart = readPasted(), capo = $('capo').value;
+  if (!chart) return sayChart($('chart-text').value.trim() ? "We couldn't spot any chords in that. Put them on their own lines, like G  D  Em  C." : 'Paste some chords first.');
+  const placed = placeChart(chart, suits(result.chords, result.fits), result.downbeats);
+  if (!placed) return sayChart("We couldn't find a beat to put these on.");
+  // with the capo there, the names on the page are the ones that were pasted
+  if (result.instrument === 'guitar') $('capo').value = placed.up <= 7 ? placed.up : 'auto';
+  if (!rewrite({ ...placed, text: $('chart-text').value })) { $('capo').value = capo; return sayChart('Nothing is left to play with those chords.'); }
+  result.chart = { ...placed, text: $('chart-text').value };
+  $('chord-paste').close();
+  if (placed.match < POOR) $('note').textContent = "Heads up: these don't match the recording very well. Check it's the right song and version. Undo brings the old chords back.";
+});
+$('chart-drop').addEventListener('click', () => {
+  $('capo').value = 'auto';
+  if (rewrite(null)) $('chord-paste').close();
+});
+$('chord-paste').addEventListener('keydown', (e) => e.stopPropagation()); // keep the score's own keys out of it
 
 // ------------------------------------------------------------------ playing and exporting
 

@@ -15,6 +15,7 @@ const SPLITTER = { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/res
 const MODELS = {
   beats: { url: here + 'models/beats.onnx', mb: 83, lean: { url: here + 'models/beats-lean.onnx', mb: 2, weights: { url: here + 'models/beats.onnx', mb: 83 } } },
   pitch: { url: here + 'models/pitch.onnx', mb: 0.3 },
+  chords: { url: here + 'models/chords.onnx', mb: 12.5, lean: { url: here + 'models/chords.onnx', mb: 12.5 } }, // see tools/chord_net.py
   piano: { url: here + 'models/piano.onnx', mb: 30, gpu: true, check: true, lean: { url: here + 'models/piano.onnx', mb: 30 } },
   'piano-heads': { url: here + 'models/piano-heads.onnx', mb: 2 },
   drums: { url: here + 'models/drums.onnx', mb: 1 },

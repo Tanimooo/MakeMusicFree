@@ -150,3 +150,9 @@ test('a strum that is slightly spread out is written as one chord, and quick not
   const sheet = makeSheet({ instrument: 'guitar', duration: 8, beats, downbeats: [0, 4, 8, 12], chords: beats.map(() => null), notes: [note(0, 40), ...strum, note(2, 64), note(2.125, 67)] }, { capo: 0 });
   assert.deepEqual(sheet.voices[0].map((e) => e.n.length), [1, 6, 1, 1]);
 });
+
+test('a song that came without loudness, like the sample riff, still gets every kind of guitar part', () => {
+  const song = heard();
+  delete song.level;
+  for (const part of ['strum', 'tune']) assert.ok(makeSheet(song, { part }).voices[0].length > 0, part);
+});

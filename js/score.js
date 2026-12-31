@@ -11,7 +11,7 @@
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
 // Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
 // sync has [start, end] in seconds of the recording for each beat (null for bars added by hand), and heard is the
-// recording's own tempo. simplify is the Simplifier's position, 0 to 100.
+// recording's own tempo. pasted is true when the chords were pasted in, not heard. simplify is the Simplifier's position, 0 to 100.
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
 import { arrange, loudBars } from './arrange.js';
@@ -221,8 +221,8 @@ function lengths(events, grid, sustain, stop) {
   });
 }
 
-/** result: what transcribe() returns. Gives null when there is nothing to write. */
-export function makeSheet(result, { title = '', tuning = 'standard', detail = 'normal', capo = 'auto', part = usualPart(result) } = {}) {
+/** result: what transcribe() returns. given: chords someone pasted in, one per beat, instead of the ones that were heard. Gives null when there is nothing to write. */
+export function makeSheet(result, { title = '', tuning = 'standard', detail = 'normal', capo = 'auto', part = usualPart(result), given = null } = {}) {
   const { instrument, duration } = result, tune = TUNINGS[tuning], sure = (n) => sureOf(instrument, n), arranged = part !== 'recorded';
   const backing = result.backing ?? result.notes;
   let notes = arranged ? tidyNotes([...backing, ...(result.tune ?? [])].sort((a, b) => a.start - b.start)) : instrument === 'guitar' ? tidyNotes(result.notes, detail) : result.notes;
@@ -233,7 +233,7 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
   if (arranged && grid.triplet.size < grid.beats.length * 0.4) grid.triplet.clear();
   const barTicks = grid.perBar * BEAT;
 
-  const beatChords = arranged ? settle(result.chords, key) : result.chords;
+  const beatChords = given ?? (arranged ? settle(result.chords, key) : result.chords);
 
   if (instrument !== 'guitar') capo = 0;
   else if (capo === 'auto') {
@@ -270,7 +270,7 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
     if (c?.name === last || t >= stop - zero) return;
     last = c?.name;
     if (chords.at(-1)?.t === t) chords.pop();
-    chords.push({ t, name: c ? spell({ root: c.root - capo, type: c.type }, ((key?.sig ?? 0) - capo + 12) % 12) : null });
+    chords.push({ t, name: c ? spell({ root: c.root - capo, type: c.type, ...(c.bass !== undefined && { bass: c.bass - capo }) }, ((key?.sig ?? 0) - capo + 12) % 12) : null });
   });
   const sync = Array.from({ length: bars * grid.perBar }, (_, b) => [0, 1].map((k) => +grid.time(b + k + grid.phase + zero / BEAT).toFixed(3)));
   const audio = (!result.arranged && result.stem) || result.mix;
@@ -282,7 +282,7 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
     heard: grid.tempo,
     sync, loud: instrument === 'guitar' && audio ? loudness(audio, sync, grid.perBar) : null,
     chords: instrument === 'drums' ? [] : chords, shapes: {}, strum: null,
-    ...(instrument === 'guitar' && { part }), ...(groove && { groove }),
+    ...(instrument === 'guitar' && { part }), ...(groove && { groove }), ...(given && { pasted: true }),
     voices: arranged ? voices : voices.map((v) => lengths(v, grid, instrument !== 'drums', stop).map((e) => ({
       t: e.tick - zero, d: e.end - e.tick,
       n: e.tab ? e.tab.map((p) => ({ s: p.string, f: p.fret, c: sure(e.notes.find((n) => n.pitch === strings[p.string] + p.fret)) })) : e.notes.map((n) => ({ p: n.pitch, c: sure(n) })).sort((a, b) => a.p - b.p),
@@ -340,7 +340,7 @@ function guitarPart(heard, beatChords, { grid, key, tuning, capo, strings, style
   const first = Math.max(Math.floor(Math.min(...played) / barTicks), -1), bars = Math.floor(Math.max(...played) / barTicks) - first + 1, zero = first * barTicks;
   const chords = runs.map((r) => ({ ...r, t: Math.max(0, r.t - zero), end: r.end - zero })).filter((r) => r.end > 0);
   const scale = new Set([0, 2, 4, 5, 7, 9, 11].map((d) => (d + key.sig) % 12));
-  const from = (grid.phase + zero / BEAT) / grid.split, loud = loudBars(heard.level, bars, grid.perBar / grid.split, from);
+  const from = (grid.phase + zero / BEAT) / grid.split, loud = loudBars(heard.level ?? [], bars, grid.perBar / grid.split, from);
   // a song written at double its count has two of our beats in each measured one, so there the usual pattern has to do
   const strokes = grid.split === 1 ? patterns(heard.hits, { bars, perBar: grid.perBar, from, loud, beatSeconds: grid.gap }) : null;
   let events = arrange({ ...heard, loud, strokes }, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, bars, chords, tuning, capo, strings, scale, style });

@@ -13,6 +13,7 @@ const TYPES = { '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10]
 // plain chords win unless the extra note is really there
 const COST = { '': 0, m: 0, 7: 0.05, m7: 0.05, maj7: 0.05, sus4: 0.12 };
 
+export const KINDS = ['', 'm', '7', 'm7', 'maj7', 'sus4']; // the order netFits() gives them in
 const CHORDS = [];
 for (let r = 0; r < 12; r++) for (const [type, steps] of Object.entries(TYPES)) {
   const v = new Float64Array(12);
@@ -24,8 +25,17 @@ for (let r = 0; r < 12; r++) for (const [type, steps] of Object.entries(TYPES)) 
 /** How well the lowest note suits a chord: the root is best, but D/F# and C/G are common too. */
 const lowNote = (bass, { root, type }) => bass[root] + 0.7 * bass[(root + TYPES[type][1]) % 12] + 0.3 * bass[(root + 7) % 12];
 
-/** One chord (or null) per beat. */
-export function detectChords({ note, T }, frameTime, beats, downbeats) {
+// Chosen on real songs with the artist's own chords, and checked on others. Values near these score about the same.
+const NET = 0.05; // how much the network's opinion counts (log chances, never under -6)
+const LOW = 0.7; // how much the lowest note counts
+const NEW_BAR = 0.1, IN_BAR = 0.8; // what a change of chord costs: little on the first beat of a bar, more elsewhere, so a short chord has to be clear
+const USUAL = 0.3, MOVES = 0.3; // how much more likely the song's own chords, and its own changes, are
+
+/**
+ * One chord (or null) per beat.
+ * net: what the chord network says (netFits() in chordnet.js), if it ran. Both are used, because they make different mistakes.
+ */
+export function detectChords({ note, T }, frameTime, beats, downbeats, net = null) {
   const nB = beats.length - 1;
   if (nB < 1) return [];
   const all = [], bass = [];
@@ -53,36 +63,63 @@ export function detectChords({ note, T }, frameTime, beats, downbeats) {
   const key = fit.indexOf(Math.max(...fit));
   const outside = CHORDS.map((c) => TYPES[c.type].filter((d) => !SCALE.includes((c.root + d - key + 24) % 12)).length);
   const S = CHORDS.length, isDown = new Set(downbeats);
-  let score = new Float64Array(S + 1);
-  const back = [];
-  for (let b = 0; b < nB; b++) {
-    const norm = Math.hypot(...all[b]);
-    const emit = new Float64Array(S + 1);
+  const emits = all.map((c, b) => {
+    const norm = Math.hypot(...c), emit = new Float64Array(S + 1);
     for (let s = 0; s < S; s++) {
       let dot = 0;
-      if (norm > 0) for (let i = 0; i < 12; i++) dot += all[b][i] * CHORDS[s].v[i];
-      emit[s] = norm > 0.15 ? dot / norm + 0.45 * lowNote(bass[b], CHORDS[s]) - COST[CHORDS[s].type] - 0.05 * outside[s] : 0;
+      if (norm > 0) for (let i = 0; i < 12; i++) dot += c[i] * CHORDS[s].v[i];
+      emit[s] = norm > 0.15 ? dot / norm + LOW * lowNote(bass[b], CHORDS[s]) - COST[CHORDS[s].type] - 0.05 * outside[s] : 0;
     }
     emit[S] = norm > 0.15 ? 0.3 : 0.9; // "no chord"
     if (norm > 0.15) { // a beat with only one or two different notes says little about the chord
-      const sum = all[b].reduce((x, y) => x + y, 0), sure = Math.min(1, Math.max(0.1, (sum / norm) ** 2 - 1));
+      const sum = c.reduce((x, y) => x + y, 0), sure = Math.min(1, Math.max(0.1, (sum / norm) ** 2 - 1));
       for (let s = 0; s <= S; s++) emit[s] *= sure;
     }
-    const change = isDown.has(b) ? 0.1 : 0.5;
-    let best = 0;
-    for (let s = 1; s <= S; s++) if (score[s] > score[best]) best = s;
-    const next = new Float64Array(S + 1), from = new Int16Array(S + 1);
-    for (let s = 0; s <= S; s++) {
-      const stay = score[s] >= score[best] - change;
-      from[s] = stay ? s : best;
-      next[s] = emit[s] + (stay ? score[s] : score[best] - change);
+    if (net) for (let s = 0; s <= S; s++) emit[s] += NET * Math.max(-6, s < S ? net[b][CHORDS[s].root * 6 + KINDS.indexOf(CHORDS[s].type)] : net[b][72]);
+    return emit;
+  });
+  const plain = (s) => (s === S ? 24 : CHORDS[s].root + (CHORDS[s].type[0] === 'm' && CHORDS[s].type !== 'maj7' ? 12 : 0));
+  /** The best chord for every beat. habit: how much more likely each chord (own) and each change (moves, from * 25 + to) is in this song. */
+  const path = (habit) => {
+    let score = new Float64Array(S + 1);
+    const back = [];
+    for (let b = 0; b < nB; b++) {
+      const change = isDown.has(b) ? NEW_BAR : IN_BAR, emit = emits[b];
+      const next = new Float64Array(S + 1), from = new Int16Array(S + 1);
+      const best = new Float64Array(25).fill(-Infinity), who = new Int16Array(25); // the best chord to leave, of each plain kind
+      for (let s = 0; s <= S; s++) { const p = plain(s); if (score[s] > best[p]) { best[p] = score[s]; who[p] = s; } }
+      for (let s = 0; s <= S; s++) {
+        const p = plain(s);
+        let top = score[s], at = s;
+        for (let q = 0; q < 25; q++) {
+          const v = best[q] - change + (habit ? habit.moves[q * 25 + p] : 0);
+          if (v > top && who[q] !== s) { top = v; at = who[q]; }
+        }
+        next[s] = top + emit[s] + (habit ? habit.own[p] : 0);
+        from[s] = at;
+      }
+      back.push(from);
+      score = next;
     }
-    back.push(from);
-    score = next;
+    let s = score.indexOf(Math.max(...score));
+    const out = new Array(nB);
+    for (let b = nB - 1; b >= 0; b--) { out[b] = s; s = back[b][s]; }
+    return out;
+  };
+  let found = path(null);
+  for (let again = 0; again < 2; again++) { // songs use the same few chords and changes over and over, so look again with those in mind
+    const own = new Float64Array(25), moves = new Float64Array(625), left = new Float64Array(25);
+    found.forEach((s, b) => {
+      const p = b ? plain(found[b - 1]) : plain(s), q = plain(s);
+      own[q] += 1 / nB;
+      if (p !== q) { moves[p * 25 + q]++; left[p]++; }
+    });
+    for (let q = 0; q < 25; q++) for (let p = 0; p < 25; p++) moves[q * 25 + p] = MOVES * Math.max(0, moves[q * 25 + p] - 1) / (left[q] + 2);
+    own[24] = 0;
+    for (let p = 0; p < 24; p++) own[p] = USUAL * Math.min(1, own[p] / 0.12);
+    found = path({ own, moves });
   }
-  let s = score.indexOf(Math.max(...score));
-  const out = new Array(nB);
-  for (let b = nB - 1; b >= 0; b--) { out[b] = s === S ? null : CHORDS[s]; s = back[b][s]; }
+  const out = found.map((s) => (s === S ? null : CHORDS[s]));
   // a sus4 that never moves to its own plain chord is usually a note held through the changes
   for (let a = 0, b; a < nB; a = b) {
     for (b = a + 1; b < nB && out[b] === out[a];) b++;

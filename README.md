@@ -21,7 +21,9 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/arrange.js`: writes a playable guitar part from the chords and the tune, for songs with little or no guitar, or when someone picks it
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
-- `js/chords.js`: naming chords, and the guitar chord library (`chordShapes`)
+- `js/chords.js`: naming chords, and the guitar chord library (`chordShapes`). `detectChords()` combines the notes heard, the lowest note, the key, the chord network and the chords the song keeps coming back to
+- `js/chordnet.js`: runs that network (`models/chords.onnx`, made by `tools/chord_net.py`). The BTC network was tried too, alone and together with this one: no better on 25 songs. Nor was using the bass track for the lowest note
+- `js/chart.js`: reads chords someone pastes in (`readChart`) and finds where in the recording they go, in any key (`placeChart`). A sheet made that way has `pasted: true`
 - `js/chordsheet.js`, `chords.css`: the chords-only page, with words when the sheet has them, on screen and on paper
 - `js/chordpicker.js`: the window to pick a chord or make one; chords people save stay in `localStorage` under `my-chords`
 - `js/strum.js`: suggests a strum from where the guitar plays and how loud the recording is, and plays it
@@ -53,6 +55,7 @@ This app must stay free of charge: the drum model and the guitar splitter are no
 | [Basic Pitch](https://github.com/spotify/basic-pitch) (`models/pitch.onnx`) | Apache 2.0 |
 | [Transkun](https://github.com/yujia-yan/transkun) (`models/piano*`), converted to ONNX | MIT |
 | [Beat This!](https://github.com/CPJKU/beat_this) (`models/beats.onnx`, from [beat_this_cpp](https://github.com/mosynthkey/beat_this_cpp)) | MIT |
+| [ChordMini](https://github.com/ptnghia-j/ChordMini) (`models/chords.onnx`, from the [ONNX version](https://huggingface.co/musetric/chordmini-onnx), stored in 16 bits) | MIT |
 | [ADTOF](https://github.com/MZehren/ADTOF) (`models/drums.onnx`, converted from [ADTOF-pytorch](https://github.com/xavriley/ADTOF-pytorch)) | CC BY-NC-SA 4.0 |
 | [Demucs](https://github.com/adefossez/demucs) htdemucs_6s, downloaded from [Hugging Face](https://huggingface.co/StemSplitio/htdemucs-6s-onnx) when needed | code MIT, weights probably non-commercial |
 | [BS-RoFormer piano and guitar](https://huggingface.co/becruily/bs-roformer-piano-guitar) by becruily (`models/guitar-splitter.onnx`, converted and stored in 8 bits by `tools/guitar_splitter.py`) | CC BY-NC 4.0 |

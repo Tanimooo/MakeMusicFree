@@ -164,6 +164,7 @@
           <label class="hear"><input id="hear" type="checkbox" checked> Hear notes as you edit</label>
           <label>Tempo <input id="tempo" type="number" min="30" max="300"></label>
           <label data-for="guitar piano">Show <select id="view"><option value="full">Every note</option><option value="chords">Chords only</option><option value="held">Chords as notes</option></select></label>
+          <button id="own-chords" type="button" data-for="guitar piano" data-raw>Paste chords</button>
           <label data-for="guitar" data-raw>Guitar part <select id="part"><option value="tune">Tune and chords</option><option value="strum">Strum and sing</option><option value="recorded">As recorded</option></select></label>
           <label data-for="guitar" data-raw id="detail-label">Detail <select id="detail"><option value="normal" selected>Normal</option><option value="full">More notes</option></select></label>
           <label data-for="guitar" data-raw>Tuning <select id="tuning"></select></label>
@@ -208,7 +209,7 @@
         <li><h3>Writes it out</h3><p>Play along, tweak the tempo, fix wrong notes, then export it.</p></li>
       </ol>
       <div class="asides">
-        <p class="frame"><strong>The first go is slow.</strong> Your browser has to download the listeners, up to <span class="mono">250 MB</span>. They stay on your computer after that, and a full song usually takes a few minutes. Save the song when it's done and it opens straight away next time.</p>
+        <p class="frame"><strong>The first go is slow.</strong> Your browser has to download the listeners, up to <span class="mono">260 MB</span>. They stay on your computer after that, and a full song usually takes a few minutes. Save the song when it's done and it opens straight away next time.</p>
         <p class="frame"><strong>YouTube links don't work here.</strong> YouTube's terms don't allow pulling the audio out, so bring a file you already have.</p>
       </div>
     </section>
@@ -226,6 +227,7 @@
         <div><dt><a href="https://github.com/yujia-yan/transkun">Transkun</a></dt><dd>piano</dd></div>
         <div><dt><a href="https://github.com/MZehren/ADTOF">ADTOF</a></dt><dd>drums</dd></div>
         <div><dt><a href="https://github.com/CPJKU/beat_this">Beat This!</a></dt><dd>beats</dd></div>
+        <div><dt><a href="https://github.com/ptnghia-j/ChordMini">ChordMini</a></dt><dd>chords</dd></div>
         <div><dt><a href="https://github.com/adefossez/demucs">Demucs</a></dt><dd>splitting the band</dd></div>
         <div><dt><a href="https://huggingface.co/becruily/bs-roformer-piano-guitar">BS-RoFormer by becruily</a></dt><dd>a closer listen for guitar and piano</dd></div>
         <div><dt><a href="https://github.com/openai/whisper">Whisper</a></dt><dd>lyrics</dd></div>
@@ -249,6 +251,20 @@
     <div class="book-foot">
       <button id="saved-pick" type="button" class="key">Pick a file</button><input id="saved-file" type="file" hidden>
       <button id="saved-open" type="button" class="key primary">Open it</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="chord-paste" aria-labelledby="chord-paste-title">
+  <form method="dialog">
+    <div class="book-head"><h2 id="chord-paste-title">Got better chords?</h2><button class="key" value="close">Close</button></div>
+    <label for="chart-text">Paste a chord sheet you trust: chords over the words, or just the chords. We work out when each one lands and build the part around them.</label>
+    <textarea id="chart-text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Capo 1&#10;&#10;Verse&#10;G  D  Em  C&#10;&#10;Chorus&#10;C  G  D  D"></textarea>
+    <p id="chart-found" class="mono" aria-live="polite"></p>
+    <p id="chart-error" role="alert" hidden></p>
+    <p id="chart-warning" hidden>This writes the song out again, so your edits go. Undo brings them back.</p>
+    <div class="book-foot">
+      <button id="chart-drop" type="button" class="key" hidden>Back to what we heard</button>
+      <button id="chart-use" type="button" class="key primary">Use these</button>
     </div>
   </form>
 </dialog>
