@@ -11,6 +11,97 @@
 <link rel="icon" href="icons/tab.svg" sizes="any" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
+<script>
+// Runs before everything else, so a slow or broken download can't leave the page with dead buttons.
+(() => {
+  const needApp = '#open-saved, #blank, #sample, #menu [href="#blank"]'; // what js/app.js answers to
+  const store = (key, value) => { try { if (value) sessionStorage.setItem(key, value); else sessionStorage.removeItem(key); } catch { /* storage off */ } };
+  const stored = (key) => { try { return sessionStorage.getItem(key); } catch { return null; } };
+  const buttons = () => document.querySelectorAll(needApp);
+  let wanted = null, failed = false, last = Date.now();
+
+  // A click that comes too early is kept, also when the page has to load again, and done once the app is ready.
+  document.addEventListener('click', (e) => {
+    const hit = !window.appReady && e.target.closest?.(needApp);
+    if (!hit) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    wanted = [...buttons()].indexOf(hit);
+    if (hit.id) { hit.style.minWidth = `${hit.offsetWidth}px`; hit.dataset.text ??= hit.textContent; hit.textContent = 'Loading…'; }
+    if (failed) again();
+  }, true);
+  window.startApp = () => { // js/app.js calls this when it is done setting up
+    window.appReady = true;
+    clearInterval(watch);
+    document.getElementById('error').hidden ||= failed;
+    for (const b of document.querySelectorAll('[data-text]')) { b.textContent = b.dataset.text; b.style.minWidth = ''; delete b.dataset.text; }
+    const [index, at] = (stored('wanted') ?? '').split(' ');
+    store('wanted');
+    if (wanted === null && Date.now() - at < 60000) wanted = +index;
+    if (wanted !== null) buttons()[wanted]?.click();
+  };
+
+  // Right after an update a browser can hold old and new files that don't fit together, and now and then a download just
+  // stops. So get all files again and reload.
+  async function again() {
+    clearInterval(watch);
+    store('refreshed', Date.now());
+    const files = performance.getEntriesByType('resource').map((r) => r.name).filter((url) => url.startsWith(location.origin) && /\.(m?js|css)$/.test(url));
+    const wait = new Promise((r) => { setTimeout(r, 10000); });
+    const fresh = async () => {
+      for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister(); // it comes back by itself
+      await Promise.allSettled([location.href, ...files].map((url) => fetch(url, { cache: 'reload' }).then((r) => r.arrayBuffer())));
+    };
+    await Promise.race([fresh().catch(() => {}), wait]);
+    if (window.appReady) return; // it got there after all
+    if (wanted !== null) store('wanted', `${wanted} ${Date.now()}`);
+    location.reload();
+  }
+  function check() {
+    if (window.appReady || failed) return;
+    if (Date.now() - stored('refreshed') > 60000) { again(); return; }
+    failed = true;
+    clearInterval(watch);
+    for (const b of document.querySelectorAll('[data-text]')) b.textContent = b.dataset.text;
+    const error = document.getElementById('error');
+    error.textContent = "The page didn't load properly, so the buttons won't work yet. Check your connection, then refresh or press the button again.";
+    error.hidden = false;
+  }
+  addEventListener('load', check);
+  // 'load' never comes when a download hangs. A slow connection is fine, as long as files keep coming in.
+  let count = 0;
+  const watch = setInterval(() => {
+    const now = performance.getEntriesByType('resource').length;
+    if (now !== count || document.hidden) { count = now; last = Date.now(); }
+    if (Date.now() - last > 12000) check();
+  }, 1000);
+})();
+</script>
+<!-- everything js/app.js imports, so it all downloads at once; test/startup.test.js keeps this list right -->
+<link rel="modulepreload" href="js/home.js">
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/arrange.js">
+<link rel="modulepreload" href="js/blank.js">
+<link rel="modulepreload" href="js/chart.js">
+<link rel="modulepreload" href="js/chordpicker.js">
+<link rel="modulepreload" href="js/chords.js">
+<link rel="modulepreload" href="js/chordsheet.js">
+<link rel="modulepreload" href="js/dsp.js">
+<link rel="modulepreload" href="js/editor.js">
+<link rel="modulepreload" href="js/export.js">
+<link rel="modulepreload" href="js/keys.js">
+<link rel="modulepreload" href="js/listen.js">
+<link rel="modulepreload" href="js/lyrics-view.js">
+<link rel="modulepreload" href="js/lyrics.js">
+<link rel="modulepreload" href="js/mixer.js">
+<link rel="modulepreload" href="js/musicxml.js">
+<link rel="modulepreload" href="js/pads.js">
+<link rel="modulepreload" href="js/pitch.js">
+<link rel="modulepreload" href="js/rhythm.js">
+<link rel="modulepreload" href="js/score.js">
+<link rel="modulepreload" href="js/simplify.js">
+<link rel="modulepreload" href="js/songfile.js">
+<link rel="modulepreload" href="js/steps.js">
+<link rel="modulepreload" href="js/strum.js">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="editor.css">
@@ -301,7 +392,7 @@
     </div>
   </form>
 </dialog>
-<script src="vendor/alphatab/alphaTab.min.js"></script>
+<script defer src="vendor/alphatab/alphaTab.min.js"></script>
 <script type="module" src="js/home.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>

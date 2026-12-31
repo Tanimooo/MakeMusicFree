@@ -36,7 +36,13 @@ if ('serviceWorker' in navigator && !window.crossOriginIsolated && window.isSecu
     await navigator.serviceWorker.ready;
     // a forced refresh (Ctrl+Shift+R) skips the service worker, so this can be needed again later in the same tab
     const last = +sessionStorage.getItem('reloaded');
-    if (Date.now() - last > 10000 && !song && !sheet) { sessionStorage.setItem('reloaded', Date.now()); location.reload(); }
+    if (Date.now() - last <= 10000) return;
+    // not while something is open or on its way, or it would vanish
+    while (document.querySelector('dialog[open]') || $('sample').disabled || $('file').files.length) {
+      if (song || sheet) return;
+      await new Promise((r) => { setTimeout(r, 300); });
+    }
+    if (!song && !sheet) { sessionStorage.setItem('reloaded', Date.now()); location.reload(); }
   }).catch(() => {});
 }
 
@@ -794,4 +800,5 @@ try {
   }
 } catch { /* nothing usable saved */ }
 
-window.appReady = true; // js/home.js checks this
+if ($('file').files[0]) choose($('file').files[0]); // picked while the page was still loading
+window.startApp(); // in index.html: does the clicks that came too early. Keep this last.
