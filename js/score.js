@@ -325,7 +325,7 @@ const odds = (x) => 1 / (1 + Math.exp(-x));
 const SURE = {
   guitar: (n) => n.sure ?? odds(8 * n.amp + (n.attack === null || n.attack === undefined ? 4.2 : 7 * n.attack) - 8.9),
   piano: (n) => (n.fit === undefined ? n.amp : odds(1.06 * n.fit + 8.34 * n.amp - 5.7)),
-  drums: (n) => (n.amp - 0.25) / 0.6,
+  drums: (n) => (n.amp - 0.1) / 0.6,
 };
 const sureOf = (instrument, n) => Math.round(Math.max(0, Math.min(1, SURE[instrument](n))) * 100) / 100;
 

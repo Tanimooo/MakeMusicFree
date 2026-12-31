@@ -12,6 +12,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `samples/`: an original riff made by `tools/make_sample.py`, and what the app heard in it
 - `js/app.js`: file choosing, progress, showing the score, undo, playback
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
+- `js/chordnet.js`, `js/chordweights.js`, `js/guitarnet.js`, `js/guitarweights.js`: two small networks trained on made-up songs; one names chords, one tells real guitar notes from ringing strings
+- `tools/practice/`: writes songs with known answers, scores the detection on them and on real recordings, and trains the networks
 - `js/steady.js`: counts the whole song at one speed, because the beat model can change between double and half
 - `js/arrange.js`: writes a playable guitar part from the chords and the tune, for songs with little or no guitar, or when someone picks it
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
