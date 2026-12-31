@@ -1,7 +1,7 @@
 /* Page layout. Colours, fonts, keys and stickers are in theme.css. */
 :root { --rail: 60px; --menu: min(400px, calc(100vw - var(--rail))); --side: clamp(18px, 4vw, 60px); --ease: cubic-bezier(0.7, 0, 0.2, 1); }
 html { scroll-behavior: smooth; scroll-padding-top: 16px; }
-body { overflow-x: hidden; }
+html { overflow-x: hidden; } body { overflow-x: clip; } /* both: with only one, phones make the page as wide as whatever sticks out */
 
 /* side rail and sliding menu */
 #rail { position: fixed; inset: 0 auto 0 0; width: var(--rail); background: var(--white); border-right: var(--rule); z-index: 20; }
@@ -97,18 +97,19 @@ symbol { overflow: visible; }
 
 /* the sheet viewer */
 #result { padding: 48px var(--side); border-bottom: var(--rule); }
-#title { width: 100%; border: 0; border-bottom: 2px solid transparent; background: none; padding: 0; font: 800 clamp(1.6rem, 4vw, 2.8rem)/1.15 var(--display); letter-spacing: -0.035em; }
+#title { display: block; width: 100%; overflow: hidden; resize: none; border-radius: 0; color: inherit; border: 0; border-bottom: 2px solid transparent; background: none; padding: 0; font: 800 clamp(1.6rem, 4vw, 2.8rem)/1.15 var(--display); letter-spacing: -0.035em; }
 #title:hover, #title:focus { border-color: var(--ink); outline: 0; }
 #facts { margin: 6px 0 18px; }
 .tools { position: sticky; top: 8px; z-index: 10; display: grid; gap: 14px; padding: 14px; margin-bottom: 20px; background: var(--cream); border: var(--rule); border-radius: 12px; box-shadow: var(--shadow); font-size: 0.95rem; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .tools select, .tools input { padding: 5px 8px; }
+select { max-width: 100%; }
 #tempo { width: 74px; }
 .drop-menu { position: relative; }
 #save { margin-left: auto; }
 .drop-menu summary { list-style: none; } .drop-menu summary::-webkit-details-marker { display: none; }
-.drop-menu div { position: absolute; right: 0; top: calc(100% + 6px); display: grid; gap: 4px; width: 170px; padding: 8px; background: var(--white); border: var(--rule); border-radius: 12px; box-shadow: var(--shadow); }
-.drop-menu div button { border-color: transparent; box-shadow: none; text-align: left; }
+.drop-menu > div { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); display: grid; gap: 4px; width: 170px; padding: 8px; background: var(--white); border: var(--rule); border-radius: 12px; box-shadow: var(--shadow); }
+.drop-menu > div button { border-color: transparent; box-shadow: none; text-align: left; }
 #note:empty { display: none; }
 #paper { position: relative; overflow-x: auto; background: var(--paper); min-height: 300px; }
 .at-cursor-bar { background: rgb(190 242 100 / 0.3); }
@@ -153,9 +154,27 @@ footer strong { margin-right: auto; font: 800 1.6rem var(--display); letter-spac
 @media (max-width: 600px) {
   #how ol { grid-template-columns: minmax(0, 1fr); }
   #steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #drop #sample { padding-inline: 8px; font-size: 0.95rem; } #file-name { -webkit-line-clamp: 3; }
   :root { --rail: 44px; --side: 16px; }
   .wordmark { font-size: 1.05rem; }
   #drop { padding: 10px; } #drop .paper { padding: 10px 10px 8px 52px; } .side { left: 8px; top: 10px; }
   #deck { box-shadow: 4px 4px 0 var(--ink); }
   #tape { grid-template-columns: auto minmax(0, 1fr); } #clock { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) { /* the controls in tidy rows: four buttons, two menus, then a line per setting */
+  .tools > .row { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 10px; }
+  .tools > .row > :is(button, details, label) { min-width: 0; margin: 0 !important; }
+  .tools > .row > button, .drop-menu > summary { width: 100%; padding-inline: 4px; text-align: center; }
+  .drop-menu { position: static; grid-column: span 2; }
+  .tools :is(#save, #export) > div { left: 0; right: 0; width: auto; } /* the menu spans the panel, right under the buttons */
+  #export > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tools > .row > label { grid-column: 1 / -1; display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 6px; }
+  .tools > .row:has(> label) { grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); }
+  .tools > .row > label:has(#speed, #tempo) { grid-column: auto; grid-template-columns: auto minmax(0, 1fr); }
+  .tools > .row > label.hear { display: flex; }
+  .tools > .row select, #tempo { width: 100%; min-height: 40px; padding-inline: 7px 3px; text-overflow: ellipsis; }
+  body:not(.editing) .tools > .row > label.hear { display: none; }
+}
+@media (pointer: coarse) { /* iPhones zoom in on any box with smaller letters, and stay zoomed in */
+  :is(select, textarea, input):not(#title) { font-size: 16px !important; }
 }

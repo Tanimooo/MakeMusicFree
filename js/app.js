@@ -215,6 +215,7 @@ function about() {
 function draw() {
   const chords = [...new Set(sheet.chords.map((c) => c.name).filter(Boolean))];
   $('title').value = sheet.title;
+  fitTitle();
   $('tempo').value = sheet.tempo;
   $('facts').textContent = [`${sheet.bars} bars, ${sheet.perBar} beats in each`, sheet.key && `probably ${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`, chords.length && `chords: ${chords.join(', ')}`].filter(Boolean).join('. ').replace(/\. ([a-z])/g, (_, c) => `. ${c.toUpperCase()}`);
   if (result && sheet.part) $('part').value = sheet.part;
@@ -279,6 +280,8 @@ function drawingFailed(err) {
 function createApi() {
   api = new alphaTab.AlphaTabApi($('score'), {
     core: { fontDirectory: `${VENDOR}font/`, scriptFile: `${VENDOR}alphaTab.min.js`, includeNoteBounds: true },
+    // a phone is too narrow for the title in one line, and it is at the top of the page already
+    notation: { elements: { scoreTitle: innerWidth > 700 } },
     player: { enablePlayer: true, soundFont: `${VENDOR}soundfont/default.sf3`, scrollOffsetY: -170 },
     display: { scale: 0.95, resources: { staffLineColor: '#18181b', barSeparatorColor: '#18181b', barNumberColor: '#18181b', mainGlyphColor: '#18181b', scoreInfoColor: '#18181b' } },
   });
@@ -464,7 +467,18 @@ addEventListener('keydown', (e) => {
   }
 });
 
-$('title').addEventListener('change', () => change((s) => { s.title = $('title').value.trim(); }));
+$('title').addEventListener('change', () => change((s) => { s.title = $('title').value.replace(/\s+/g, ' ').trim(); }));
+$('title').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('title').blur(); } });
+$('title').addEventListener('input', fitTitle);
+/** The title box is as tall as its text, so a long title wraps instead of being cut off. */
+function fitTitle() {
+  const box = $('title');
+  box.style.height = 'auto';
+  box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
+}
+let titleWidth = 0;
+new ResizeObserver(([{ contentRect: { width } }]) => { if (width !== titleWidth) { titleWidth = width; fitTitle(); } }).observe($('title'));
+document.fonts.addEventListener('loadingdone', fitTitle);
 $('tempo').addEventListener('change', () => change((s) => { s.tempo = Math.max(30, Math.min(300, Math.round(+$('tempo').value) || s.tempo)); }));
 $('view').addEventListener('change', () => { selected = null; if ($('view').value === 'held') setEditing(false); draw(); });
 for (const id of ['part', 'detail', 'tuning', 'capo']) $(id).addEventListener('change', () => {

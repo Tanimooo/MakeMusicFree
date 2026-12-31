@@ -1,17 +1,19 @@
 // PDF and photo export: draws the score onto A4 pages, then packs the pages into one file.
 const PAGE_W = 2480, PAGE_H = 3508, MARGIN = 140; // A4 at 300 dots per inch
+const EDGE = 30; // room inside that for what alphaTab draws left of the lines: the instrument name and bar numbers
 const LAYOUT_W = 1000; // how wide the music is laid out, in alphaTab's own pixels: sets how big the notes print
 
 /** The settings the score is shown with, changed to draw black on white pictures. */
 function paperSettings(shown, scale) {
-  const { LayoutMode, model: { JsonConverter, Color } } = window.alphaTab;
+  const { LayoutMode, NotationElement, model: { JsonConverter, Color } } = window.alphaTab;
   // a copy, so the score on screen stays as it is; it also carries over the name of the music font
   const settings = JsonConverter.jsObjectToSettings(JsonConverter.settingsToJsObject(shown));
   settings.core.engine = 'html5';
   settings.core.enableLazyLoading = false;
   settings.display.layoutMode = LayoutMode.Page;
   settings.display.scale = scale;
-  settings.display.padding = [0, 0];
+  settings.display.padding = [EDGE / (window.devicePixelRatio || 1), 0];
+  settings.notation.elements.set(NotationElement.ScoreTitle, true); // phones leave it off the screen
   const colors = { mainGlyphColor: [0, 0, 0], scoreInfoColor: [0, 0, 0], barSeparatorColor: [0, 0, 0], secondaryGlyphColor: [90, 90, 90], barNumberColor: [90, 90, 90], staffLineColor: [120, 120, 120] };
   for (const [name, rgb] of Object.entries(colors)) settings.display.resources[name] = new Color(...rgb, 255);
   return settings;
@@ -21,7 +23,11 @@ function paperSettings(shown, scale) {
 export async function drawPages(score, shown) {
   // alphaTab's pictures come out devicePixelRatio times larger than asked for
   const ratio = window.devicePixelRatio || 1, width = PAGE_W - 2 * MARGIN;
+  const { NotationElement } = window.alphaTab;
   const settings = paperSettings(shown, width / LAYOUT_W / ratio);
+  const title = settings.display.resources.elementFonts.get(NotationElement.ScoreTitle), pen = document.createElement('canvas').getContext('2d');
+  pen.font = title.toCssString();
+  title.size *= Math.min(1, LAYOUT_W * 0.94 / pen.measureText(score.title).width); // a long title gets smaller letters
   await document.fonts.load(`34px ${settings.display.resources.smuflFontFamilyName}`);
   const parts = await new Promise((resolve, reject) => {
     const r = new window.alphaTab.rendering.ScoreRenderer(settings), list = [];
