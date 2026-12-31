@@ -17,9 +17,9 @@ const STEPS = { '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10]
 
 /**
  * What it costs to change chord on a bar line or elsewhere, how much sound a beat needs to have a chord at all, how much
- * the network counts, and what each note outside the key costs.
+ * the network counts, and what each note outside the key and each chord beyond plain major and minor costs.
  */
-export const TUNE = { down: 1, beat: 4, quiet: 0.2, trust: 0.7, key: 1 };
+export const TUNE = { down: 1, beat: 4, quiet: 0.2, trust: 0.7, key: 1, fancy: 0.7 };
 
 /** One chord (or null) per beat. A small network says how likely each chord is in each beat, then the best way through the song is picked. */
 export function detectChords(act, frameTime, beats, downbeats) {
@@ -41,7 +41,7 @@ export function detectChords(act, frameTime, beats, downbeats) {
     for (let s = 0; s <= S; s++) {
       const stay = score[s] >= score[best] - change;
       from[s] = stay ? s : best;
-      next[s] = (stay ? score[s] : score[best] - change) + (s === S ? (silent ? 0 : -8) : silent ? -2 : TUNE.trust * Math.max(-8, odds[b * S + s]) - TUNE.key * outside[s]);
+      next[s] = (stay ? score[s] : score[best] - change) + (s === S ? (silent ? 0 : -8) : silent ? -2 : TUNE.trust * Math.max(-8, odds[b * S + s]) - TUNE.key * outside[s] - (CHORDS[s].type === '' || CHORDS[s].type === 'm' ? 0 : TUNE.fancy));
     }
     back.push(from);
     score = next;
