@@ -64,7 +64,7 @@ const counts = (sheet) => Array.from({ length: sheet.perBar * 2 }, (_, i) => (i 
 
 /** A chord box as SVG text. frets: low string first, null = not played. */
 export function diagram(frets) {
-  const base = firstFret(frets), rows = Math.max(4, Math.max(...frets) - base + 1), W = 14, H = 16, left = 16, top = 18;
+  const base = firstFret(frets), rows = Math.max(4, Math.max(...frets) - base + 1), W = 14, H = 16, left = base > 9 ? 22 : 16, top = 18;
   const at = (s) => left + s * W, on = frets.map((f, s) => ({ f, s })).filter(({ f }) => f > 0), low = Math.min(...on.map(({ f }) => f));
   const flat = on.filter(({ f }) => f === low), y = (f) => top + (f - base + 0.5) * H, parts = [];
   for (let s = 0; s < 6; s++) parts.push(`<path d="M${at(s)} ${top}V${top + rows * H}"/>`);
