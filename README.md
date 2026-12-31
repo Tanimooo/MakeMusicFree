@@ -15,7 +15,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `models/splitter-lean.onnx`, `models/beats-lean.onnx`: for phones, the same results in a quarter of the memory (`tools/lean_splitter.py`, `tools/lean_beats.py`). iPhones never use the graphics card, because Safari closes the page
 - `js/models.js`: downloads and keeps the models. Never read them through a Blob: iPhones fail with "The I/O read operation failed"
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
-- `js/guitarnet.js`, `js/guitarweights.js`: a small network trained on made-up songs, which tells real guitar notes from ringing strings
+- `js/guitab.js`: a second listen to the guitar, with a model that knows only guitars
+- `js/guitarnet.js`, `js/guitarweights.js`: a small network that weighs what both models heard, and tells real guitar notes from ringing strings and other instruments
 - `tools/practice/`: writes songs with known answers, scores the detection on them and on real recordings, and trains the network
 - Splitters. With a graphics card: Demucs (`js/separate.js`), then Mega 53 for guitar or BS-RoFormer for piano (both `js/guitarsplit.js`). Without one: SCNet (`js/bandsplit.js`) for drums, SCNet and BS-RoFormer for "Take your time", else Demucs, plus BS-RoFormer if the song is short. When one fails or takes too long the next one takes over (`js/worker.js`)
 - `js/steady.js`: counts the whole song at one speed, because the beat model can change between double and half
@@ -53,11 +54,12 @@ Also: `sync` ([start, end] in seconds of the recording for each beat, or null), 
 `t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. A guitar note can have `x`: `h` leads into the next note on its string with a hammer-on or pull-off, `s` with a slide (`leadsTo()` says whether that note is there), and `b1` to `b3` bend it up that many semitones, with an `r` when it comes back down. Piano has two voices, right hand then left.
 
 ## Licences
-This app must stay free of charge: the drum model and the guitar splitter are non-commercial.
+This app must stay free of charge: the drum model, the guitar splitter and the guitar tab model are non-commercial.
 
 | Part | Licence |
 | --- | --- |
 | [Basic Pitch](https://github.com/spotify/basic-pitch) (`models/pitch.onnx`) | Apache 2.0 |
+| [Guitab](https://huggingface.co/danmor/guitab) by Daniele Morotti (`models/guitar-tabs.onnx`, the unchanged `guitab_e25.onnx`) | CC BY-NC-SA 4.0 |
 | [Transkun](https://github.com/yujia-yan/transkun) (`models/piano*`), converted to ONNX | MIT |
 | [Beat This!](https://github.com/CPJKU/beat_this) (`models/beats.onnx`, from [beat_this_cpp](https://github.com/mosynthkey/beat_this_cpp)) | MIT |
 | [ChordMini](https://github.com/ptnghia-j/ChordMini) (`models/chords.onnx`, from the [ONNX version](https://huggingface.co/musetric/chordmini-onnx), stored in 16 bits) | MIT |

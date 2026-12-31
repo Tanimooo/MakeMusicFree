@@ -1,15 +1,16 @@
-"""Trains the network that tells real guitar notes from false ones: python3 train_guitar.py OUT.js CHECK.bin TRAIN.bin[:weight] ...
+"""Trains the network that tells real guitar notes from false ones: python3 train_guitar.py OUT.js CHECK.bin TRAIN.bin[:weight[:played]] ...
 
 The .bin files come from guitar-features.mjs: the numbers js/guitarnet.js looks at, then 1 or 0 for whether the note was played. Needs numpy.
+played: how much more a played note counts than a false one. Few notes can be found in separated tracks (2.5 there, 1.2 for guitar alone).
 """
 import sys, base64, numpy as np
 rng = np.random.default_rng(1); H = 48
 def read(p): a = np.fromfile(p, '<f4').reshape(-1, N); return a[:, :-1], a[:, -1]
-N = 2 * (6 + 7 + 32 + 9) + 3 + 1
+N = 2 * (6 + 7 + 32 + 9) + 3 + 8 + 1
 def go(p, x): h = np.maximum(0, x @ p['a'] + p['b']); return h, (h @ p['c'] + p['d'])[:, 0]
 if __name__ == '__main__':
-    out, check, *train = sys.argv[1:]; S = [(read(t.split(':')[0]), float((t.split(':') + ['1'])[1])) for t in train]
-    X = np.concatenate([s[0][0] for s in S]); Y = np.concatenate([s[0][1] for s in S]); w = np.concatenate([np.full(len(s[0][1]), s[1]) for s in S]); print(X.shape, Y.mean())
+    out, check, *train = sys.argv[1:]; S = [(read(f), float(k or 1), float(more or 1)) for f, k, more in ((t.split(':') + ['', ''])[:3] for t in train)]
+    X = np.concatenate([s[0][0] for s in S]); Y = np.concatenate([s[0][1] for s in S]); w = np.concatenate([k * np.where(y > 0, more, 1) for (_, y), k, more in S]); print(X.shape, Y.mean())
     p = {'a': rng.normal(0, .15, (N - 1, H)), 'b': np.zeros(H), 'c': rng.normal(0, .15, (H, 1)), 'd': np.zeros(1)}; p = {k: v.astype('f4') for k, v in p.items()}
     m = {k: 0 * v for k, v in p.items()}; v2 = {k: 0 * v for k, v in p.items()}; B, E, step = 512, 14, 0; q = w / w.sum(); total = E * (len(X) // B)
     for e in range(E):
