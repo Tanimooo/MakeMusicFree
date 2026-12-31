@@ -279,10 +279,28 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
   };
 }
 
+/**
+ * How much of the song has a guitar part in it, 0 to 1: the share of its 4-beat stretches with more than one pitch. The
+ * splitter puts bits of other instruments in the guitar's track, so its loudness alone can't tell. Songs with a real
+ * guitar come out near 1, and a piano song whose repeated note was taken for a guitar at 0.3.
+ */
+export function guitarShare(result) {
+  if (result.arranged) return 0;
+  if (!result.split || result.beats.length < 8) return 1; // the recording is the guitar
+  const parts = Array.from({ length: Math.ceil((result.beats.length - 1) / 4) }, () => new Set());
+  let b = 0;
+  for (const n of [...tidyNotes(result.notes)].sort((x, y) => x.start - y.start)) {
+    while (b < result.beats.length - 2 && result.beats[b + 1] <= n.start) b++;
+    parts[b >> 2].add(n.pitch);
+  }
+  return parts.filter((p) => p.size > 1).length / parts.length;
+}
+/** Below this, what was heard is scraps that nobody could play. */
+export const SCRAPS = 0.4;
 /** What to write for guitar unless someone chooses: 'recorded' (what the guitar plays), 'tune' (tune and chords) or 'strum'. */
-export const usualPart = (result) => (result.instrument === 'guitar' && result.arranged ? 'tune' : 'recorded');
+export const usualPart = (result) => (result.instrument === 'guitar' && guitarShare(result) < 0.6 ? 'tune' : 'recorded');
 
-/** Evens out slips in the chords: a beat or two with none, and a major chord that turns minor (or back) out of key. */
+/** Evens out slips in the chords: a beat or two with none, a major chord that turns minor (or back) out of key, and one beat out of key. */
 function settle(chords, key) {
   const out = [...chords], scale = [0, 2, 4, 5, 7, 9, 11].map((d) => (d + key.sig) % 12);
   const fits = (c) => scale.includes((c.root + (c.type.startsWith('m') && c.type !== 'maj7' ? 3 : 4)) % 12);
@@ -290,7 +308,8 @@ function settle(chords, key) {
     for (b = a + 1; b < out.length && out[b]?.name === out[a]?.name;) b++;
     const before = out[a - 1], after = out[b];
     if (!out[a] ? before && after && b - a <= 2 : !fits(out[a]) && b - a <= 4) {
-      const swap = out[a] ? [before, after].find((c) => c?.root === out[a].root && fits(c)) : before;
+      // a single strange beat between two chords is a slip too
+      const swap = out[a] ? [before, after].find((c) => c?.root === out[a].root && fits(c)) ?? (b - a === 1 && after && before) : before;
       if (swap) out.fill(swap, a, b);
     }
   }

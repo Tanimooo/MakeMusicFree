@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { holdable } from '../js/arrange.js';
 import { steadyBeats } from '../js/steady.js';
-import { makeSheet, writeSheet, BEAT, TUNINGS } from '../js/score.js';
+import { SCRAPS, guitarShare, makeSheet, writeSheet, BEAT, TUNINGS } from '../js/score.js';
 import { simplified } from '../js/simplify.js';
 import { readSong, writeSong } from '../js/songfile.js';
 
@@ -79,6 +79,18 @@ test('works with no singing, and leaves a real guitar alone unless asked', () =>
 
 test('one beat with no chord, or in the wrong mode, is smoothed over', () => {
   const song = heard();
-  song.chords[5] = null; song.chords[17] = { root: 7, type: 'm', name: 'Gm' };
+  song.chords[5] = null; song.chords[42] = { root: 6, type: '', name: 'F#' }; song.chords[17] = { root: 7, type: 'm', name: 'Gm' };
   assert.deepEqual(makeSheet(song).chords.map((c) => c.name), makeSheet(heard()).chords.map((c) => c.name));
+});
+
+test('scraps of a piano in the guitar track are not taken for a guitar', () => {
+  // one repeated note for half of the song, as "piano song through the splitter" gave on a phone
+  const scraps = Array.from({ length: 60 }, (_, i) => ({ start: i * 0.3, end: i * 0.3 + 0.25, pitch: 58, amp: 0.8, attack: 0.9 }));
+  const piano = heard({ arranged: false, split: true, notes: scraps });
+  assert.ok(guitarShare(piano) < SCRAPS);
+  assert.equal(makeSheet(piano).part, 'tune');
+  const real = heard({ arranged: false, split: true });
+  assert.ok(guitarShare(real) > 0.9);
+  assert.equal(makeSheet(real).part, 'recorded');
+  assert.equal(makeSheet({ ...piano, split: false }).part, 'recorded'); // someone's own recording of only a guitar
 });
