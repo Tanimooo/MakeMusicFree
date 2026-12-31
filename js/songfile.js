@@ -1,7 +1,7 @@
 // The song file: a whole sheet as Markdown text that people can read, change, copy, and open again later.
 // writeSong() makes it and readSong() reads it back. The text may come from anyone, so readSong() builds a new sheet
 // from values it has checked, and never passes anything else on.
-import { BEAT, KEYS, TUNINGS, pitchName } from './score.js';
+import { BEAT, KEYS, TUNINGS, keyName, pitchName } from './score.js';
 import { parsePitch } from './editor.js';
 
 const FORMAT = 1, LONGEST = 3e6; // characters; a long, busy song is about 0.1 million
@@ -118,7 +118,7 @@ export function readSong(text) {
   const perBar = number('beats per bar', 1, 12), bars = number('bars', 1, 2000), len = perBar * BEAT, stop = bars * len;
   const triplets = (set['triplet beats'] ?? '').split(' ').filter((x) => /^\d+$/.test(x)).map((x) => x - 1).filter((b) => b >= 0 && b < bars * perBar);
   const inThrees = new Set(triplets), step = (t) => (inThrees.has(Math.floor(t / BEAT)) ? 4 : 3);
-  const minor = /^(\S+) (major|minor)$/.exec(set.key ?? ''), tonic = KEYS.indexOf({ 'C#': 'Db', 'G#': 'Ab' }[minor?.[1]] ?? minor?.[1]);
+  const minor = /^(\S+) (major|minor)$/.exec(set.key ?? ''), tonic = KEYS.indexOf({ 'C#': 'Db', 'D#': 'Eb', 'G#': 'Ab' }[minor?.[1]] ?? minor?.[1]);
 
   /** "3:24" to ticks from the start of the song */
   const place = (bar, tick) => (bar - 1) * len + +tick;
@@ -206,7 +206,7 @@ export function readSong(text) {
     instrument, title: title.slice(0, 120), bars, perBar,
     tuning: guitar ? oneOf('tuning', Object.keys(TUNINGS)) : 'standard', capo: guitar ? number('capo', 0, 12, 0) : 0,
     tempo: number('tempo', 20, 400), guessedBeats: set['beats guessed'] === 'yes',
-    key: tonic < 0 ? null : { name: minor[0], signature: KEYS[(tonic + (minor[2] === 'minor' ? 3 : 0)) % 12] },
+    key: tonic < 0 ? null : { name: keyName(minor[0]), signature: KEYS[(tonic + (minor[2] === 'minor' ? 3 : 0)) % 12] },
     triplets: [...inThrees], heard: heard > 0 ? heard : undefined, sync,
     loud: loud?.length === perBar * 2 ? loud : null, ...(groove?.length === perBar * 2 && { groove }),
     chords: [...chords].sort((a, b) => a[0] - b[0]).map(([t, name]) => ({ t, name })), shapes: Object.fromEntries(shapes),
