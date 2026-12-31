@@ -76,6 +76,7 @@ export function detectChords({ note, T }, frameTime, beats, downbeats, net = nul
       for (let s = 0; s <= S; s++) emit[s] *= sure;
     }
     if (net) for (let s = 0; s <= S; s++) emit[s] += NET * Math.max(-6, s < S ? net[b][CHORDS[s].root * 6 + KINDS.indexOf(CHORDS[s].type)] : net[b][72]);
+    for (let s = 0; s <= S; s++) if (Number.isNaN(emit[s])) emit[s] = 0; // one bad number would spread through the whole song
     return emit;
   });
   const plain = (s) => (s === S ? 24 : CHORDS[s].root + (CHORDS[s].type[0] === 'm' && CHORDS[s].type !== 'maj7' ? 12 : 0));
