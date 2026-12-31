@@ -135,3 +135,10 @@ test('drum hits are found on the right quarter of the beat', () => {
   assert.equal(hits.length, 32);
   hits.forEach((v, i) => assert.ok(i % 4 === 2 ? v > 0.25 : v < 0.1, `${i}: ${v}`));
 });
+
+test('a chord with another bass note gets its own shape', () => {
+  const D = { root: 2, type: '', name: 'D' }, over = { root: 2, type: '', bass: 6, name: 'D/F#' };
+  const chords = Array.from({ length: 64 }, (_, b) => ((b >> 2) % 2 ? over : D)), sheet = makeSheet(heard({ chords }), { part: 'strum', capo: 0 });
+  const low = (bar) => Math.min(...sheet.voices[0].find((e) => e.t === bar * 48).n.map((n) => pitchOf(sheet, n))) % 12;
+  assert.deepEqual([low(12), low(13)], [2, 6]);
+});
