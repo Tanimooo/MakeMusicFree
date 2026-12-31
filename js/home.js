@@ -2,7 +2,7 @@
 const $ = (s) => document.querySelector(s);
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-$('.ticker p').textContent = 'guitar tab  /  piano sheet music  /  drum charts  /  tweak the tempo  /  fix any note  /  grab the MIDI or PDF  /  '.repeat(6);
+$('.ticker p').textContent = 'guitar tab  /  piano sheet music  /  drum charts  /  tweak the tempo  /  fix any note  /  or write your own  /  grab the MIDI or PDF  /  '.repeat(6);
 
 const menu = $('#menu'), button = $('#menu-button');
 function toggle(open) {

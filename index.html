@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
 <title>TrainTanmay Music</title>
-<meta name="description" content="Drop a song, get guitar tab, piano sheet music or a drum chart you can edit. Free, and the song stays on your computer.">
+<meta name="description" content="Drop a song, get guitar tab, piano sheet music or a drum chart you can edit, or write your own from a blank page. Free, and the song stays on your computer.">
 <meta name="theme-color" content="#FAF6EE">
 <meta name="apple-mobile-web-app-title" content="TrainTanmay">
 <link rel="icon" href="icons/tab-32.png" sizes="32x32" type="image/png">
@@ -57,6 +57,7 @@
 </aside>
 <nav id="menu" aria-label="Menu" inert>
   <a href="#make">Drop a song</a>
+  <a href="#blank">Write your own</a>
   <a href="#how">What happens to it</a>
   <a href="#accuracy">How right is it?</a>
   <a href="#credits">Liner notes</a>
@@ -114,6 +115,7 @@
             <div class="go">
               <button id="go" class="key primary" disabled>Write it out</button>
               <button id="open-saved" type="button" class="key">Open a saved song</button>
+              <button id="blank" type="button" class="key">Start a blank page</button>
               <button id="reopen" type="button" class="plain" hidden></button>
             </div>
           </form>
@@ -168,6 +170,7 @@
           <label>Speed <select id="speed"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100%</option></select></label>
           <label class="hear"><input id="hear" type="checkbox" checked> Hear notes as you edit</label>
           <label>Tempo <input id="tempo" type="number" min="30" max="300"></label>
+          <button id="page-setup" type="button" data-for="guitar piano drums" data-own>Page setup</button>
           <label data-for="guitar piano">Show <select id="view"><option value="full">Every note</option><option value="chords">Chords only</option><option value="held">Chords as notes</option></select></label>
           <button id="own-chords" type="button" data-for="guitar piano" data-raw>Paste chords</button>
           <label data-for="guitar" data-raw>Guitar part <select id="part"><option value="tune">Tune and chords</option><option value="strum">Strum and sing</option><option value="piano">From the piano and band</option><option value="recorded">As recorded</option></select></label>
@@ -257,6 +260,28 @@
       <button id="saved-pick" type="button" class="key">Pick a file</button><input id="saved-file" type="file" hidden>
       <button id="saved-open" type="button" class="key primary">Open it</button>
     </div>
+  </form>
+</dialog>
+<dialog id="blank-page" aria-labelledby="blank-title">
+  <form method="dialog">
+    <div class="book-head"><h2 id="blank-title">Start a blank page</h2><button class="key" value="close" formnovalidate>Close</button></div>
+    <fieldset id="blank-instrument" class="instruments">
+      <legend>What are you writing for?</legend>
+      <label><input type="radio" name="play" value="guitar" checked><span class="key"><svg aria-hidden="true"><use href="#art-guitar"/></svg>Guitar</span></label>
+      <label><input type="radio" name="play" value="piano"><span class="key"><svg aria-hidden="true"><use href="#art-piano"/></svg>Piano</span></label>
+      <label><input type="radio" name="play" value="drums"><span class="key"><svg aria-hidden="true"><use href="#art-drums"/></svg>Drums</span></label>
+    </fieldset>
+    <label class="wide">Title <input name="title" maxlength="120" autocomplete="off" placeholder="Name it later if you like"></label>
+    <div class="settings">
+      <label>Tempo (BPM) <input name="tempo" type="number" inputmode="numeric" min="30" max="300" required></label>
+      <label>Beats in a bar <select name="perBar"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+      <label class="tuned">Key <select name="key"></select></label>
+      <label class="fretted">Capo <select name="capo"></select></label>
+      <label class="fretted">Tuning <select name="tuning"></select></label>
+    </div>
+    <p id="blank-keeps" hidden>Your notes stay as they are. A new key only changes the sharps and flats at the start.</p>
+    <p id="blank-warning" hidden></p>
+    <div class="book-foot"><button id="blank-go" class="key primary">Start writing</button></div>
   </form>
 </dialog>
 <dialog id="chord-paste" aria-labelledby="chord-paste-title">

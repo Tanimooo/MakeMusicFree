@@ -1,6 +1,6 @@
 # TrainTanmay Music
 
-Turns a song into guitar tab, piano sheet music or a drum chart, in your browser. Free, no account, and the song never leaves your computer.
+Turns a song into guitar tab, piano sheet music or a drum chart, in your browser. Or start from a blank page and write your own. Free, no account, and the song never leaves your computer.
 
 ## Run it on your own computer
 Any static web server works, for example `python -m http.server` in this folder, then open http://localhost:8000.
@@ -23,6 +23,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/arrange.js`: writes a playable guitar part from the chords and the tune, for songs with little or no guitar, or when someone picks it
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
+- `js/pads.js`: what people tap to write music: note lengths, the guitar neck, the piano keys and the drum pads
+- `js/blank.js`: a sheet that starts empty, and changing its key, beats, tuning and capo later. A sheet without `sync` counts as written by hand (`handmade()` in `js/score.js`): it grows when someone writes past the end, and has no mixer
 - `js/chords.js`: naming chords, and the guitar chord library (`chordShapes`). `detectChords()` combines the notes heard, the lowest note, the key, the chord network and the chords the song keeps coming back to
 - `js/chordnet.js`: runs that network (`models/chords.onnx`, made by `tools/chord_net.py`). The BTC network was tried too, alone and together with this one: no better on 25 songs. Nor was using the bass track for the lowest note
 - `js/chart.js`: reads chords someone pastes in (`readChart`) and finds where in the recording they go, in any key (`placeChart`). A sheet made that way has `pasted: true`

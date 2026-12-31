@@ -1,13 +1,21 @@
-/* Saving a song and opening it again, and pasting chords in. The window's head and foot are shared with the chord library (chords.css). */
+/* Saving a song and opening it again, pasting chords in, and starting a blank page. The window's head and foot are shared with the chord library (chords.css). */
 #save p { margin: 4px 14px 6px; font-size: 0.85rem; line-height: 1.4; }
 #save > div { width: 230px; }
 #add-song { flex-basis: 100%; }
-:is(#saved-song, #chord-paste) { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 20px; border: var(--rule); border-radius: 14px; background: var(--cream); color: var(--ink); box-shadow: 6px 6px 0 var(--ink); }
-:is(#saved-song, #chord-paste)::backdrop { background: rgb(24 24 27 / 0.55); }
-:is(#saved-song, #chord-paste) form { display: grid; gap: 14px; }
-:is(#saved-song, #chord-paste) :is(p, .book-foot) { margin: 0; }
-:is(#saved-song, #chord-paste) h2 { font-size: clamp(1.6rem, 4vw, 2.3rem); }
+:is(#saved-song, #chord-paste, #blank-page) { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 20px; border: var(--rule); border-radius: 14px; background: var(--cream); color: var(--ink); box-shadow: 6px 6px 0 var(--ink); }
+:is(#saved-song, #chord-paste, #blank-page)::backdrop { background: rgb(24 24 27 / 0.55); }
+:is(#saved-song, #chord-paste, #blank-page) form { display: grid; gap: 14px; }
+:is(#saved-song, #chord-paste, #blank-page) :is(p, .book-foot) { margin: 0; }
+:is(#saved-song, #chord-paste, #blank-page) h2 { font-size: clamp(1.6rem, 4vw, 2.3rem); }
 :is(#saved-text, #chart-text) { width: 100%; height: min(320px, 40dvh); padding: 12px; border: var(--rule); border-radius: 8px; background: var(--white); color: var(--ink); font: 0.85rem/1.5 var(--mono); resize: vertical; }
 :is(#saved-text, #chart-text).over { background: var(--lime); }
 :is(#saved-error, #chart-error) { color: var(--bad); font-weight: 700; overflow-wrap: anywhere; }
-@media (max-width: 600px) { :is(#saved-song, #chord-paste) { padding: 14px; } }
+@media (max-width: 600px) { :is(#saved-song, #chord-paste, #blank-page) { padding: 14px; } }
+#blank-page { overflow-y: auto; }
+#blank-page fieldset { margin: 0; }
+#blank-page label:has(> :is(select, input:not([type=radio]))) { display: grid; gap: 4px; font-weight: 700; }
+#blank-page :is(select, input:not([type=radio])) { width: 100%; min-height: 44px; padding: 8px 10px; border: var(--rule); border-radius: 8px; background: var(--white); font-weight: 500; }
+#blank-page .settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+#blank-page .settings label:last-child { grid-column: 1 / -1; }
+#blank-page:has([value=drums]:checked) .tuned, #blank-page:not(:has([value=guitar]:checked)) .fretted { display: none; }
+#blank-go { margin-left: auto; }

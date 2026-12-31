@@ -26,7 +26,8 @@ export const TUNINGS = {
   halfDown: { label: 'Half step down (Eb)', strings: [39, 44, 49, 54, 58, 63], shift: 1 },
   fullDown: { label: 'Whole step down (D)', strings: [38, 43, 48, 53, 57, 62], shift: 2 },
 };
-export const DRUMS = { 35: 'KickHit', 38: 'SnareHit', 47: 'MidTomHit', 42: 'HiHatClosed', 49: 'CrashHighHit' };
+// the last four are never detected, only written by hand
+export const DRUMS = { 35: 'KickHit', 38: 'SnareHit', 47: 'MidTomHit', 42: 'HiHatClosed', 49: 'CrashHighHit', 46: 'HiHatOpen', 51: 'RideMiddle', 48: 'HighTomHit', 43: 'VeryLowTomHit' };
 export const BEAT = 12; // ticks per beat: divisible by 4 (sixteenths) and 3 (triplets)
 export const pitchName = (p) => ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][p % 12] + (Math.floor(p / 12) - 1);
 const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -365,6 +366,9 @@ const SURE = {
 };
 const sureOf = (instrument, n) => Math.round(Math.max(0, Math.min(1, SURE[instrument](n))) * 100) / 100;
 
+/** Whether someone wrote this sheet from a blank page: it has no recording to line up with. */
+export const handmade = (sheet) => !sheet.sync;
+
 export const stepAt = (sheet, t) => (sheet.triplets.includes(Math.floor(t / BEAT)) ? 4 : 3);
 
 // ---------------------------------------------------------------- writing it out
@@ -389,12 +393,18 @@ export function pieces(t, len, sheet) {
   return out;
 }
 
+/** The pieces of a silence, with a new one wherever a chord name has to go. */
+export function restPieces(t, len, sheet, chords) {
+  const cuts = [t, ...chords.filter((c) => c.name && c.t > t && c.t < t + len && (c.t % BEAT) % stepAt(sheet, c.t) === 0).map((c) => c.t), t + len];
+  return cuts.slice(1).flatMap((end, i) => pieces(cuts[i], end - cuts[i], sheet));
+}
+
 function writeVoice(events, sheet, write, chords) {
   const barTicks = sheet.perBar * BEAT, stop = sheet.bars * barTicks;
   const lines = Array.from({ length: sheet.bars }, () => []);
   const pending = chords.filter((c) => c.name), strummed = events.some((e) => e.stroke);
   let at = 0;
-  const put = (t, len, ev) => pieces(t, len, sheet).forEach((p, i) => {
+  const put = (t, len, ev) => (ev ? pieces(t, len, sheet) : restPieces(t, len, sheet, chords)).forEach((p, i) => {
     let name = null;
     while (pending.length && pending[0].t <= p.t) name = pending.shift().name;
     const [value, fx = ''] = p.text.split(/ (?=\{)/);
