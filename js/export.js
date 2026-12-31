@@ -147,7 +147,16 @@ function zip(files) {
 /** Without the characters Windows does not allow in a file name. */
 const fileName = (name) => name.replace(/[\\/:*?"<>|]/g, '_');
 
-export function save(file, name) {
+export async function save(file, name) {
+  // Opened from an iPhone home screen, a download can fill the screen with no way back (WebKit bug 236943),
+  // so use the share sheet there, which has "Save to Files".
+  if (navigator.standalone) {
+    const files = [new File([file], fileName(name), { type: file.type || 'application/octet-stream' })];
+    if (navigator.canShare?.({ files })) {
+      try { await navigator.share({ files }); return; }
+      catch (e) { if (e.name === 'AbortError') return; } // closed on purpose; anything else: download after all
+    }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
   a.download = fileName(name);

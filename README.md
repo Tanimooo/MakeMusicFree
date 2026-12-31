@@ -8,6 +8,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 ## How it is laid out
 - `theme.css`: shared colours, fonts, keys (`.key`, `.key.primary`), `.frame`, `.sticker`, `.mono`. Use these on every screen
 - `index.html`, `style.css`, `js/home.js`: the page, its layout, and the cassette deck
+- `manifest.webmanifest`, `icons/`: the name and logo when someone installs the app; `tools/make_icons.cjs` draws every size. Nothing is kept for offline use, on purpose: old and new files must not mix
 - `js/steps.js`: the 4-stage progress display; the worker moves it by sending `step: 1` to `4` with its progress messages
 - `samples/`: an original riff made by `tools/make_sample.py`, and what the app heard in it
 - `js/app.js`: file choosing, progress, showing the score, undo, playback
