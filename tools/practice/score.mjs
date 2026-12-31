@@ -55,7 +55,7 @@ export async function scoreSong(dir, run) {
   };
   const { transcribe } = await load('transcribe.js'), { tidyNotes } = await load('pitch.js'), { Grid, findKey } = await load('score.js');
   const w = fs.readFileSync(path.join(APP, 'models/piano-windows.f32')), windows = new Float32Array(w.buffer.slice(w.byteOffset, w.byteOffset + w.length));
-  const r = await transcribe({ mix: audio('mix'), stem: audio('stem'), harmony: target === 'drums' ? null : audio('harmony'), instrument: target, windows }, run);
+  const r = await transcribe({ mix: audio('mix'), stem: audio('stem'), harmony: target === 'drums' ? null : audio('harmony'), instrument: target, windows: () => windows }, run);
   const notes = target === 'guitar' ? tidyNotes(r.notes) : r.notes, end = truth.scoreTo ?? Infinity;
   const kit = (p) => ([35, 36].includes(p) ? 35 : [37, 38, 40].includes(p) ? 38 : [42, 44, 46, 22, 26].includes(p) ? 42 : [41, 43, 45, 47, 48, 50, 58].includes(p) ? 47 : 49);
   let want = (truth.notes ?? []).filter((n) => n[0] < end).map(([t, e, p, v]) => ({ t, e, p: target === 'drums' ? kit(p) : Math.round(p), v, pedal: p === 44 }));

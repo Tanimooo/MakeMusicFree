@@ -19,6 +19,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `tools/practice/`: writes songs with known answers, scores the detection on them and on real recordings, and trains the network
 - `js/steady.js`: counts the whole song at one speed, because the beat model can change between double and half
 - `js/rhythm.js`: finds the song's own rhythm in the drums and the band, and turns it into strumming patterns
+- `js/keys.js`: moves what the piano and the band play onto guitar, for songs that are mostly piano
 - `js/arrange.js`: writes a playable guitar part from the chords and the tune, for songs with little or no guitar, or when someone picks it
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
@@ -42,7 +43,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 
 Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), `recording` ({name, seconds} of the audio it came from), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
 
-`part` (guitar) is `recorded` (what the guitar plays), `tune` (an arrangement: tune over the chords) or `strum` (chords to sing over). `groove` (arrangements only) is how often the song's own rhythm lands on each half beat of a bar. In an arrangement `c` is how much a note matters, so the Simplifier leaves the tune and the bass for last.
+`part` (guitar) is `recorded` (what the guitar plays), `tune` (an arrangement: tune over the chords), `strum` (chords to sing over) or `piano` (what the piano and the band play, moved onto guitar). `groove` (arrangements only) is how often the song's own rhythm lands on each half beat of a bar. In an arrangement `c` is how much a note matters, so the Simplifier leaves the tune and the bass for last.
 
 `lyrics` is `[{ words: [{ t, d, text }] }]`, one entry per sung line. Its ticks are not snapped to the grid and can be negative. It is missing until someone looks for lyrics, and `[]` when nothing was sung.
 

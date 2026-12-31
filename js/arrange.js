@@ -83,7 +83,7 @@ export function holdable(notes) {
   return on.length - (barre ? flat.length - 1 : 0) <= BAR_FINGERS;
 }
 
-const handOf = (notes) => { const on = notes.filter((n) => n.f > 0).map((n) => n.f); return on.length ? Math.min(...on) : null; };
+export const handOf = (notes) => { const on = notes.filter((n) => n.f > 0).map((n) => n.f); return on.length ? Math.min(...on) : null; };
 
 /** Every place to put a tune note over a held chord. parts: how many chord notes to add under it. */
 function placings(pitch, shape, strings, parts, bass) {
@@ -108,7 +108,7 @@ function placings(pitch, shape, strings, parts, bass) {
 }
 
 /** Picks the cheapest way through: near the shape being held and near where the hand just was. */
-function choosePath(columns, beatSeconds) {
+export function choosePath(columns, beatSeconds) {
   let prev = null;
   for (const col of columns) {
     const seconds = prev ? ((col.t - prev.t) * beatSeconds) / BEAT : 1;

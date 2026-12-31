@@ -212,7 +212,7 @@ export function readSong(text) {
     chords: [...chords].sort((a, b) => a[0] - b[0]).map(([t, name]) => ({ t, name })), shapes: Object.fromEntries(shapes),
     strum: strum?.length === perBar * 2 && strum.every((s) => ['', 'D', 'd', 'U', 'u'].includes(s)) ? strum : null,
     voices: piano ? [readVoice(parts.notes), readVoice(parts.left)] : [readVoice(parts.notes)],
-    ...(guitar && ['recorded', 'tune', 'strum'].includes(set['guitar part']) && { part: set['guitar part'] }),
+    ...(guitar && ['recorded', 'tune', 'strum', 'piano'].includes(set['guitar part']) && { part: set['guitar part'] }),
     ...(set['chords pasted'] === 'yes' && { pasted: true }),
     ...(set.simplifier && { simplify: number('simplifier', 0, 100) }),
     ...(lyrics && { lyrics }),
