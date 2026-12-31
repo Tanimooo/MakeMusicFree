@@ -115,11 +115,17 @@ export function findKey(notes) {
   return best;
 }
 
-/** notes -> [{tick, end, notes:[...]}], strongest copy kept when two land on the same spot. */
+const TOGETHER = 0.04; // seconds: a strum or a rolled chord is no slower than this
+/** notes -> [{tick, end, notes:[...]}], strongest copy kept when two land on the same spot. Notes struck together stay together. */
 function toEvents(notes, grid) {
-  const at = new Map();
-  for (const n of notes) {
-    const tick = grid.tick(n.start);
+  const at = new Map(), sorted = [...notes].sort((a, b) => a.start - b.start), struck = new Map();
+  for (let a = 0, b; a < sorted.length; a = b) {
+    for (b = a + 1; b < sorted.length && sorted[b].start - sorted[a].start < TOGETHER;) b++;
+    const tick = grid.tick(sorted[(a + b - 1) >> 1].start);
+    for (const n of sorted.slice(a, b)) struck.set(n, tick);
+  }
+  for (const n of sorted) {
+    const tick = struck.get(n);
     if (!at.has(tick)) at.set(tick, new Map());
     const same = at.get(tick).get(n.pitch);
     if (!same || same.amp < n.amp) at.get(tick).set(n.pitch, n);
@@ -146,7 +152,7 @@ function fingerings(pitches, strings, limit = 40) {
       const holes = s.length > 1 ? s.at(-1) - s[0] + 1 - s.length : 0;
       const barre = fretted.filter((f) => f > lo).length + (fretted.length ? 1 : 0);
       if (barre > 4) return;
-      found.push({ pos, lo, cost: (hi - lo) * 0.5 + lo * 0.12 + holes * 0.3 });
+      found.push({ pos, lo, cost: (hi - lo) * 0.5 + lo * 0.06 + holes * 0.3 });
       return;
     }
     for (let s = 0; s < strings.length; s++) {
@@ -173,14 +179,17 @@ function assignTab(events, strings) {
     }
     if (options.length) columns.push({ ev, options });
   }
+  // weights chosen on 20 GuitarSet recordings, where the strings a real guitarist used are known. An open string is no
+  // cheaper than another: a bonus for it took the hand further from where the player kept it.
   let prev = null;
   for (const col of columns) {
+    const haste = prev && col.ev.tick - prev.ev.tick < 0.75 * BEAT ? 0.75 : 0.5;
     col.best = col.options.map((o) => {
       if (!prev) return { total: o.cost, hand: o.lo || 1, from: -1 };
       let best = { total: Infinity };
       prev.best.forEach((p, i) => {
         const hand = o.lo || p.hand; // open strings leave the hand where it is
-        const total = p.total + o.cost + Math.abs(hand - p.hand) * 0.35;
+        const total = p.total + o.cost + Math.abs(hand - p.hand) * haste;
         if (total < best.total) best = { total, hand, from: i };
       });
       return best;
