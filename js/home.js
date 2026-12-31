@@ -100,3 +100,22 @@ for (const type of ['dragover', 'dragleave', 'drop']) document.addEventListener(
   $('#make').scrollIntoView({ block: 'nearest' });
 });
 $('#drop').addEventListener('drop', (e) => { if (file.disabled) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+// ------------------------------------------------------------------ when js/app.js didn't start
+
+// Right after an update a browser can hold old and new files that don't fit together. Every button is dead then, so get
+// all files again and reload, once.
+async function checkApp() {
+  if (window.appReady) return;
+  let last = 0;
+  try { last = +sessionStorage.getItem('refreshed'); sessionStorage.setItem('refreshed', Date.now()); } catch { last = Date.now(); }
+  if (Date.now() - last > 60000) {
+    const files = performance.getEntriesByType('resource').map((r) => r.name).filter((url) => url.startsWith(location.origin) && /\.(m?js|css)$/.test(url));
+    await Promise.allSettled([location.href, ...files].map((url) => fetch(url, { cache: 'reload' }).then((r) => r.arrayBuffer())));
+    location.reload();
+    return;
+  }
+  $('#error').textContent = "The page didn't load properly, so the buttons won't work. Check your connection, then refresh.";
+  $('#error').hidden = false;
+}
+if (document.readyState === 'complete') checkApp(); else addEventListener('load', checkApp);

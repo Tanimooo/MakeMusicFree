@@ -686,3 +686,5 @@ try {
     $('reopen').addEventListener('click', () => { result = null; open(old); });
   }
 } catch { /* nothing usable saved */ }
+
+window.appReady = true; // js/home.js checks this
