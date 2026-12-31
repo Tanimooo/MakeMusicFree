@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { audible, pace, tempoMap, timeAt, toWav } from '../js/mixer.js';
+import { audible, pace, tempoMap, timeAt } from '../js/mixer.js';
+import { stretch } from '../js/stretch.js';
 import { dropHidden, hiddenNotes, simplified } from '../js/simplify.js';
 import { makeSheet, shownVoices } from '../js/score.js';
 import { toMusicXml } from '../js/musicxml.js';
@@ -71,8 +72,20 @@ test('solo wins over the switches, and missing tracks never sound', () => {
   assert.deepEqual(audible({ original: t(true), stem: t(false, true), synth: t(true) }, { ...all, stem: false }), ['original', 'synth']);
 });
 
-test('the four-channel file keeps the tracks apart', async () => {
-  const wav = toWav([0.1, 0.2, 0.3, 0.4].map((v) => new Float32Array([v, -v]))), d = new DataView(await wav.arrayBuffer());
-  assert.equal(d.getUint32(4, true) + 8, d.byteLength);
-  assert.deepEqual([0, 1, 2, 3, 4].map((i) => Math.round(d.getInt16(68 + i * 2, true) / 3276.7)), [1, 2, 3, 4, -1]);
+test('a recording played slower or faster keeps its pitch, its level and its timing', () => {
+  const tone = Float32Array.from({ length: 44100 * 4 }, (_, i) => 0.6 * Math.sin((2 * Math.PI * 330 * i) / 44100) * (i < 88200 ? 0.5 : 1));
+  for (const rate of [0.5, 0.75, 1.3]) {
+    const [out] = stretch([tone, tone], rate), peak = (from, to) => out.slice(Math.round(from * 44100 / rate), Math.round(to * 44100 / rate)).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    assert.equal(out.length, Math.floor(tone.length / rate));
+    let ups = 0;
+    for (let i = 22051; i <= 22050 + 44100; i++) ups += out[i - 1] < 0 && out[i] >= 0;
+    assert.ok(Math.abs(ups - 330) < 3, `${ups} Hz at ${rate}`);
+    assert.ok(Math.abs(peak(0.5, 1.9) - 0.3) < 0.02 && Math.abs(peak(2.1, 3.9) - 0.6) < 0.02);
+  }
+});
+
+test('two tracks slowed down together stay together', () => {
+  const noise = Float32Array.from({ length: 44100 }, (_, i) => Math.sin(i * i * 0.0007) * 0.5), half = noise.map((v) => v / 2);
+  const [a] = stretch([noise], 0.75), [b] = stretch([half], 0.75, [noise]);
+  assert.ok(a.every((v, i) => Math.abs(v / 2 - b[i]) < 1e-6));
 });
