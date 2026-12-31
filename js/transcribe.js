@@ -79,6 +79,7 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   downbeats = pairBars({ beats, downbeats }, chords);
   const heard = { instrument, arranged, duration, beats, downbeats, chords, notes };
   if (instrument !== 'guitar') return heard;
+  heard.split = !!rest;
   // what js/arrange.js needs to write a guitar part from the whole song
   heard.backing = rest ? decodeNotes(forChords, { low: 38, high: 88 }) : notes;
   heard.tune = vocals ? decodeNotes(await listen(vocals, 3, 'Working out the tune'), { low: 38, high: 84 }) : [];

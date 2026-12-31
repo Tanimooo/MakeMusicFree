@@ -1,4 +1,4 @@
-import { makeSheet, usualPart, writeSheet, BEAT, TUNINGS } from './score.js';
+import { SCRAPS, guitarShare, makeSheet, usualPart, writeSheet, BEAT, TUNINGS } from './score.js';
 import { boxes, chordAt, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
 import { toMusicXml } from './musicxml.js';
 import { showStep } from './steps.js';
@@ -202,11 +202,12 @@ function open(next) {
 
 /** Where the notes come from, in words. */
 function about() {
-  const sung = result?.tune?.length, few = result?.arranged ? `There is hardly any ${sheet.instrument} in this recording, so ` : '';
+  const guitar = result && sheet.instrument === 'guitar' ? guitarShare(result) : 1;
+  const sung = result?.tune?.length, few = result?.arranged || guitar < SCRAPS ? `There is hardly any ${sheet.instrument} in this recording, so ` : '';
   const from = {
     tune: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: ${sung ? 'the sung tune' : 'the clearest tune we heard'} on top of the song's chords. Too busy? Slide the Simplifier up, or pick "Strum and sing".`,
     strum: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: the song's chords, picked where it is quiet and strummed where it is loud.`,
-    recorded: sheet.instrument === 'guitar' ? few && `${few}these are leftovers of the other instruments. "Tune and chords" will play better.` : few && `${few}this is what the other instruments play, written for ${sheet.instrument}.`,
+    recorded: sheet.instrument === 'guitar' ? guitar < 0.6 && `The guitar only plays in about ${Math.round(guitar * 10) * 10}% of this song, so there are gaps. "Tune and chords" fills the whole song.` : few && `${few}this is what the other instruments play, written for ${sheet.instrument}.`,
   }[result ? sheet.part ?? 'recorded' : ''];
   const more = result?.rushed && `Missing something? Choose "Take your time" before writing it out, and it listens again for just the ${sheet.instrument}.`;
   return [from, more, sheet.guessedBeats && 'No steady beat was found, so the bar lines are a guess.'].filter(Boolean).join(' ');
@@ -218,6 +219,8 @@ function draw() {
   fitTitle();
   $('tempo').value = sheet.tempo;
   $('facts').textContent = [`${sheet.bars} bars, ${sheet.perBar} beats in each`, sheet.key && `probably ${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`, chords.length && `chords: ${chords.join(', ')}`].filter(Boolean).join('. ').replace(/\. ([a-z])/g, (_, c) => `. ${c.toUpperCase()}`);
+  // scraps of other instruments are not worth offering as a guitar part
+  if (result && sheet.instrument === 'guitar') { const [real] = [...$('part').options].filter((o) => o.value === 'recorded'); real.hidden = real.disabled = guitarShare(result) < SCRAPS; }
   if (result && sheet.part) $('part').value = sheet.part;
   $('detail-label').hidden = sheet.instrument !== 'guitar' || !result || (sheet.part ?? 'recorded') !== 'recorded';
   $('undo').disabled = !undo.length;
