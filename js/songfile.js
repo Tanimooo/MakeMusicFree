@@ -34,6 +34,7 @@ export function writeSong(sheet) {
   setting('bars', sheet.bars);
   setting('key', sheet.key?.name);
   if (guitar) { setting('tuning', sheet.tuning); setting('capo', sheet.capo); setting('guitar part', sheet.part); }
+  setting('chords pasted', sheet.pasted ? 'yes' : null);
   setting('strum', sheet.strum?.map((s) => s || '.').join(' '));
   setting('triplet beats', sheet.triplets.map((b) => b + 1).join(' '));
   setting('simplifier', sheet.simplify || null);
@@ -76,7 +77,7 @@ export function writeSong(sheet) {
 /** Something wrong with the text, in words for the person who opened it. */
 export class SongError extends Error {}
 const TITLES = { notes: 'notes', 'left hand': 'left', chords: 'chords', 'chord shapes': 'shapes', lyrics: 'lyrics', timing: 'timing' };
-const SETTINGS = ['format', 'instrument', 'tempo', 'beats per bar', 'bars', 'key', 'tuning', 'capo', 'guitar part', 'strum', 'triplet beats', 'simplifier', 'beats guessed', 'recording', 'recording seconds', 'recording tempo', 'recording loudness', 'recording rhythm'];
+const SETTINGS = ['format', 'instrument', 'tempo', 'beats per bar', 'bars', 'key', 'tuning', 'capo', 'guitar part', 'chords pasted', 'strum', 'triplet beats', 'simplifier', 'beats guessed', 'recording', 'recording seconds', 'recording tempo', 'recording loudness', 'recording rhythm'];
 
 /** Returns { sheet, whole }. whole is false when the end of the text is missing. Throws a SongError. */
 export function readSong(text) {
@@ -212,6 +213,7 @@ export function readSong(text) {
     strum: strum?.length === perBar * 2 && strum.every((s) => ['', 'D', 'd', 'U', 'u'].includes(s)) ? strum : null,
     voices: piano ? [readVoice(parts.notes), readVoice(parts.left)] : [readVoice(parts.notes)],
     ...(guitar && ['recorded', 'tune', 'strum'].includes(set['guitar part']) && { part: set['guitar part'] }),
+    ...(set['chords pasted'] === 'yes' && { pasted: true }),
     ...(set.simplifier && { simplify: number('simplifier', 0, 100) }),
     ...(lyrics && { lyrics }),
     ...(set.recording && { recording: { name: set.recording.slice(0, 200), seconds: seconds ?? null } }),

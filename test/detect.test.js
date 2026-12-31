@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { pairBars, usualCount } from '../js/beats.js';
 import { detectChords } from '../js/chords.js';
 import { drumActivations } from '../js/drums.js';
+import { LABEL_TYPES, frameSeconds, netFits, plainFits } from '../js/chordnet.js';
 import { candidates, guitarNotes } from '../js/guitarnet.js';
 import { frameTime, tidyNotes } from '../js/pitch.js';
 import { refillPiano } from '../js/transcribe.js';
@@ -73,4 +74,32 @@ test('a piano the splitter took for something else is put back', () => {
   const clear = [tone(0.1), tone(0.1)];
   assert.equal(refillPiano(clear, tone(0.2), tone(0.2)), 0);
   assert.ok(Math.abs(clear[0][5] - 0.1) < 1e-6);
+});
+
+/** The same chords, struck again every half second so that they don't fade. */
+const struck = (parts) => parts.flatMap(([a, b, p]) => Array.from({ length: (b - a) * 2 }, (_, i) => [a + i / 2, a + i / 2 + 0.5, p]));
+
+/** What the chord network would say if it were nearly sure of these: [first second, last second, root, type]. */
+function fitsOf(parts, beats) {
+  const T = Math.ceil(beats.at(-1) / frameSeconds) + 1, labels = new Float32Array(T * 170).fill(-9);
+  for (const [a, b, root, type] of parts) for (let t = Math.round(a / frameSeconds); t < b / frameSeconds; t++) labels[t * 170 + root * 14 + LABEL_TYPES.indexOf(type)] = -0.01;
+  return netFits({ labels, T }, beats);
+}
+
+test('the chord network is read beat by beat, and settles what the notes leave open', () => {
+  const beats = steady(17, 0.5), fits = fitsOf([[0, 4, 0, 'm'], [4, 8, 7, 'sus2']], beats);
+  assert.equal(plainFits(fits[2]).indexOf(Math.max(...plainFits(fits[2]))), 12); // C minor
+  assert.equal(plainFits(fits[12]).indexOf(Math.max(...plainFits(fits[12]))), 7); // G
+  const fifths = heard(struck([[0, 4, [36, 55, 60]], [4, 8, [43, 62, 67]]]), 8); // no thirds, so it could be major or minor
+  assert.equal(detectChords(fifths, frameTime, beats, [0, 4, 8, 12, 16], fits)[4].name, 'Cm');
+});
+
+test('a short chord is kept when it is clear, and one stray note does not change the chord', () => {
+  const beats = steady(33, 0.5), bars = every(33, 4);
+  const C = [36, 60, 64, 67], Dm = [38, 62, 65, 69], F = [41, 60, 65, 69];
+  const quick = heard(struck([[0, 5, C], [5, 6, Dm], [6, 8, F], [8, 13, C], [13, 14, Dm], [14, 16, F]]), 16); // Dm for two beats, from the third beat
+  const names = detectChords(quick, frameTime, beats, bars).map((c) => c?.name);
+  assert.deepEqual([names[9], names[10], names[11], names[12]], ['C', 'Dm', 'Dm', 'F']);
+  const stray = heard([...struck([[0, 16, C]]), [5, 5.5, [69]], [11, 11.5, [65]]], 16);
+  assert.ok(detectChords(stray, frameTime, beats, bars).every((c) => c.name === 'C'));
 });

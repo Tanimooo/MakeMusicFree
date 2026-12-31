@@ -4,6 +4,7 @@ import { detectBeats, pairBars, usualCount } from './beats.js';
 import { pitchActivations, decodeNotes, frameTime } from './pitch.js';
 import { guitarNotes } from './guitarnet.js';
 import { detectChords } from './chords.js';
+import { chordLabels, netFits, plainFits } from './chordnet.js';
 import { drumActivations, drumNotes } from './drums.js';
 import { pianoNotes } from './piano.js';
 import { steadyBeats } from './steady.js';
@@ -19,6 +20,18 @@ export function cleanStem(stem, loudest) {
   const level = loudness(stem), heard = (b) => level[b] > loudest * 1e-5; // 50 dB below the loudest moment
   level.forEach((_, b) => { if (!heard(b - 1) && !heard(b) && !heard(b + 1)) stem.fill(0, b * BLOCK, (b + 1) * BLOCK); });
   return level.filter((v) => v > loudest * 3e-4).length / (level.length || 1);
+}
+
+/** A second opinion on the chords: what the chord network hears in the whole song and in the song without voice and drums, on average. */
+async function askNetwork(sounds, beats, run, report) {
+  try {
+    const all = [];
+    for (const [i, x] of sounds.entries()) all.push(netFits(await chordLabels(x, run, (p) => report((i + p) / sounds.length)), beats));
+    return all[0].map((fit, b) => fit.map((v, k) => (v + (all[1] ?? all[0])[b][k]) / 2));
+  } catch (e) {
+    console.warn('The chord network did not run, so the chords come from the notes alone', e); // no connection, or too little memory
+    return null;
+  }
 }
 
 const power = (x) => x.reduce((sum, v) => sum + v * v, 1e-9) / x.length;
@@ -66,7 +79,7 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   if (stem && target !== rest && !stem.includes(target)) drop(target); // our own copy
   const counted = usualCount(steadyBeats(await detectBeats(mix22, run, (p) => report(3, 'Finding the beat', p)))), { beats } = counted;
   let { downbeats } = counted;
-  let chords = [];
+  let chords = [], fits = null;
   if (instrument !== 'drums') {
     // chords come from everything except voice and drums when we have it
     forChords ??= await listen(rest ?? mono, 3, 'Working out the key and chords');
@@ -74,11 +87,17 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
     // in a slow song chords change between beats too, so look twice in each beat
     const slow = beats.length > 1 && (beats.at(-1) - beats[0]) / (beats.length - 1) > 0.5;
     const half = beats.flatMap((b, i) => (i < beats.length - 1 ? [b, (b + beats[i + 1]) / 2] : [b]));
-    chords = slow ? detectChords(forChords, frameTime, half, downbeats.map((d) => 2 * d)).filter((_, i) => i % 2 === 0)
-      : detectChords(forChords, frameTime, beats, downbeats);
+    const at = slow ? half : beats;
+    const second = await askNetwork(rest ? [mix22, halveRate(rest)] : [mix22], at, run, (p) => report(3, 'Working out the chords', p));
+    chords = detectChords(forChords, frameTime, at, slow ? downbeats.map((d) => 2 * d) : downbeats, second);
+    if (second) fits = second.map(plainFits);
+    if (slow) { // back to one for each beat
+      chords = chords.filter((_, i) => i % 2 === 0);
+      fits &&= chords.map((_, b) => fits[2 * b].map((v, k) => +((v + fits[2 * b + 1][k]) / 2).toFixed(1)));
+    }
   }
   downbeats = pairBars({ beats, downbeats }, chords);
-  const heard = { instrument, arranged, duration, beats, downbeats, chords, notes };
+  const heard = { instrument, arranged, duration, beats, downbeats, chords, fits, notes };
   if (instrument !== 'guitar') return heard;
   heard.split = !!rest;
   // what js/arrange.js needs to write a guitar part from the whole song

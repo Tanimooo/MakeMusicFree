@@ -170,6 +170,7 @@ footer strong { margin-right: auto; font: 800 1.6rem var(--display); letter-spac
   #export > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tools > .row > label { grid-column: 1 / -1; display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 6px; }
   .tools > .row:has(> label) { grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); }
+  .tools > .row > #own-chords { grid-column: 1 / -1; }
   .tools > .row > label:has(#speed, #tempo) { grid-column: auto; grid-template-columns: auto minmax(0, 1fr); }
   .tools > .row > label.hear { display: flex; }
   .tools > .row select, #tempo { width: 100%; min-height: 40px; padding-inline: 7px 3px; text-overflow: ellipsis; }
