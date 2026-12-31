@@ -9,6 +9,7 @@
 // strum is null, or the strokes a person set, and loud is how loud the recording is on each half beat of a bar; see strum.js.
 // groove, only in a guitar arrangement, is the share of bars where the song's own rhythm has a stroke on each half beat.
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
+// A guitar note can have x, how it leads into the next note on its string: 'h' (hammer-on or pull-off) or 's' (slide).
 // Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
 // sync has [start, end] in seconds of the recording for each beat (null for bars added by hand), and heard is the
 // recording's own tempo. pasted is true when the chords were pasted in, not heard. simplify is the Simplifier's position, 0 to 100.
@@ -399,17 +400,24 @@ export function restPieces(t, len, sheet, chords) {
   return cuts.slice(1).flatMap((end, i) => pieces(cuts[i], end - cuts[i], sheet));
 }
 
+/** The note that note n of events[i] leads into, or null: the next one, on the same string, with no rest in between. */
+export function leadsTo(events, i, n) {
+  const next = events[i + 1];
+  if (!n.x || !next || events[i].t + events[i].d !== next.t) return null;
+  return next.n.find((o) => o.s === n.s && o.f !== n.f) ?? null;
+}
+
 function writeVoice(events, sheet, write, chords) {
   const barTicks = sheet.perBar * BEAT, stop = sheet.bars * barTicks;
   const lines = Array.from({ length: sheet.bars }, () => []);
   const pending = chords.filter((c) => c.name), strummed = events.some((e) => e.stroke);
   let at = 0;
-  const put = (t, len, ev) => (ev ? pieces(t, len, sheet) : restPieces(t, len, sheet, chords)).forEach((p, i) => {
+  const put = (t, len, ev) => (ev ? pieces(t, len, sheet) : restPieces(t, len, sheet, chords)).forEach((p, i, all) => {
     let name = null;
     while (pending.length && pending[0].t <= p.t) name = pending.shift().name;
     const [value, fx = ''] = p.text.split(/ (?=\{)/);
     const extra = [fx.slice(1, -1), name ? `ch "${clean(name)}"` : '', ev?.stroke && !i ? `${ev.stroke.toLowerCase() === 'd' ? 'bd' : 'bu'} dy ${ev.stroke < 'a' ? 'ff' : 'p'}` : strummed && ev && !i ? 'dy mf' : ''].filter(Boolean).join(' ');
-    lines[Math.floor(p.t / barTicks)].push(`${ev ? write(ev, i > 0) : 'r'}.${value}${extra ? ` {${extra}}` : ''}`);
+    lines[Math.floor(p.t / barTicks)].push(`${ev ? write(ev, i > 0, i === all.length - 1) : 'r'}.${value}${extra ? ` {${extra}}` : ''}`);
   });
   for (const ev of events) {
     if (ev.t >= stop || !ev.n.length) continue;
@@ -477,7 +485,9 @@ export function writeSheet(sheet, view = 'full') {
       return `\\chord ${base > 1 ? `{firstfret ${base}} ` : ''}("${clean(name)}"${f ? ` ${[...f].reverse().map((v) => v ?? 'x').join(' ')}` : ''})`;
     });
     const [events] = shownVoices(sheet, view);
-    const write = (ev, tie) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}`));
+    // a slide picks the second note again, so that it is in the MIDI file too
+    const mark = (ev, n) => (n.x && leadsTo(events, events.indexOf(ev), n) ? { h: '{h}', s: '{ss}' }[n.x] : '');
+    const write = (ev, tie, last) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}${last ? mark(ev, n) : ''}`));
     return `${head}\\track "Guitar" \\staff {score tabs} \\tuning (${[...tune.strings].reverse().map(pitchName).join(' ')}) \\capo ${sheet.capo} \\instrument acousticguitarsteel\n${defs.join('\n')}\n${time}${writeVoice(events, sheet, write, chords)}`;
   }
   if (instrument === 'piano') {

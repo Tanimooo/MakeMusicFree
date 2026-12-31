@@ -111,3 +111,26 @@ for (const instrument of ['guitar', 'piano', 'drums']) test(`any mix of writing 
     for (const b of parse(s).tracks[0].staves[0].bars) assert.equal(b.voices[0].beats.reduce((n, x) => n + x.playbackDuration, 0), 3840);
   }
 });
+
+test('hammer-ons, pull-offs and slides are drawn, saved and exported, and only into the next note on the string', () => {
+  const s = blankSheet('guitar'), put = (t, pen, notes) => ed.putNotes(s, { voice: 0, t, pen }, notes), key = (t, k, line = 2) => ed.keyAction(s, { voice: 0, t, pen: 12, line }, { key: k }).edit(s);
+  put(0, 12, [{ s: 2, f: 5 }, { s: 5, f: 0 }]); key(0, 'h');
+  assert.ok(!writeSheet(s).includes('{h}'), 'nothing to lead into yet');
+  put(12, 12, [{ s: 2, f: 7 }]); key(12, 'h');
+  put(24, 48, [{ s: 2, f: 5 }]); key(24, 's'); // tied over the bar line
+  put(72, 12, [{ s: 2, f: 9 }]); key(72, 's');
+  put(96, 12, [{ s: 2, f: 7 }]); // after a rest
+  const read = (score) => score.tracks[0].staves[0].bars.flatMap((b) => b.voices[0].beats).flatMap((b) => b.notes).filter((n) => n.string === 3).map((n) => `${n.fret}${n.isHammerPullOrigin ? 'h' : ''}${n.slideOutType ? 's' : ''}`);
+  const want = ['5h', '7h', '5', '5s', '9', '7'];
+  assert.deepEqual(read(parse(s)), want);
+  assert.deepEqual(read(at.importer.ScoreLoader.loadScoreFromBytes(new at.exporter.Gp7Exporter().export(parse(s), new at.Settings()))), want);
+  assert.deepEqual(plain(readSong(writeSong(s)).sheet), plain(s));
+  const file = new at.midi.MidiFile();
+  new at.midi.MidiFileGenerator(parse(s), new at.Settings(), new at.midi.AlphaSynthMidiFileHandler(file, true)).generate();
+  assert.equal(file.events.filter((e) => e.type === at.midi.MidiEventType.NoteOn).length, 6);
+  const xml = toMusicXml(s), count = (re) => xml.match(re)?.length ?? 0;
+  assert.deepEqual([count(/<hammer-on type="start"/g), count(/<pull-off type="start"/g), count(/<pull-off type="stop"/g), count(/<slide type="start"/g), count(/<slide type="stop"/g), count(/<slur /g)], [1, 1, 1, 2, 2, 8]);
+  key(24, '+'); assert.equal(ed.eventAt(s, 0, 24).n[0].x, 's', 'another fret keeps the slide');
+  ed.split(s, 0, ed.eventAt(s, 0, 24)); assert.deepEqual(s.voices[0].filter((e) => e.t >= 24 && e.t < 72).map((e) => e.n[0].x), [undefined, 's']);
+  key(0, 'h'); assert.equal(ed.eventAt(s, 0, 0).n[0].x, undefined);
+});
