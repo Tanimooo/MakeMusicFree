@@ -4,7 +4,7 @@ import { holdable } from '../js/arrange.js';
 import { hitsOf, patterns } from '../js/rhythm.js';
 import { strumOf } from '../js/strum.js';
 import { steadyBeats } from '../js/steady.js';
-import { SCRAPS, guitarShare, makeSheet, writeSheet, BEAT, TUNINGS } from '../js/score.js';
+import { SCRAPS, findKey, guitarShare, makeSheet, writeSheet, BEAT, TUNINGS } from '../js/score.js';
 import { simplified } from '../js/simplify.js';
 import { readSong, writeSong } from '../js/songfile.js';
 
@@ -181,4 +181,21 @@ test('what a piano plays is moved to guitar: same rhythm, bass and tune, in reac
     writeSheet(sheet);
   }
   assert.equal(makeSheet(heard({ piano: PIANO, pianoShare: 0.3 })).part, 'tune'); // mostly other instruments
+});
+
+test('a riff that comes back is played in the same place each time, whatever comes before it', () => {
+  const riff = [52, 56, 63, 57, 59, 66, 59, 56], S = TUNINGS.standard.strings, notes = [];
+  const bar = (b, pitches) => pitches.forEach((pitch, i) => notes.push({ start: b * 2 + i / 4, end: b * 2 + (i + 1) / 4, pitch, amp: 0.8, attack: 0.9, sure: 0.9 }));
+  const high = [76, 74, 73, 71, 73, 74, 76, 78];
+  [riff, riff, high, riff, riff, high, riff].forEach((p, b) => bar(b, p));
+  const beats = Array.from({ length: 29 }, (_, i) => i / 2);
+  const sheet = makeSheet({ instrument: 'guitar', duration: 14, beats, downbeats: beats.map((_, i) => i).filter((i) => i % 4 === 0), chords: beats.map(() => null), notes }, { part: 'recorded', capo: 0 });
+  const bars = [0, 1, 3, 4, 6].map((b) => sheet.voices[0].filter((e) => Math.floor(e.t / 48) === b).map((e) => `${e.n[0].s}/${e.n[0].f}`).join(' '));
+  assert.equal(new Set(bars).size, 1, bars.join('\n'));
+  assert.deepEqual(sheet.voices[0].map((e) => S[e.n[0].s] + e.n[0].f), [riff, riff, high, riff, riff, high, riff].flat(), 'every note is still there');
+});
+
+test('minor keys written with sharps are named with sharps', () => {
+  const scale = [1, 3, 4, 6, 8, 9, 11], notes = [...scale, 1, 1, 8, 4].map((p, i) => ({ start: i, end: i + 1, pitch: 60 + p, amp: 1 }));
+  assert.deepEqual([findKey(notes).name, findKey(notes).signature], ['C# minor', 'E']);
 });

@@ -1,10 +1,9 @@
 // Sheets written by hand: starting one from nothing, and changing its key, beats, tuning and so on afterwards.
-import { BEAT, KEYS, TUNINGS } from './score.js';
+import { BEAT, KEYS, TUNINGS, keyName } from './score.js';
 
 const BARS = 4; // to start with; more appear as someone writes past the end
-const USUAL = { 'Db minor': 'C# minor', 'Ab minor': 'G# minor' }; // what people call these
 /** Every key a sheet can be in: { name, signature } */
-export const ALL_KEYS = ['major', 'minor'].flatMap((mode) => KEYS.map((k, i) => ({ name: USUAL[`${k} ${mode}`] ?? `${k} ${mode}`, signature: KEYS[(i + (mode === 'minor' ? 3 : 0)) % 12] })));
+export const ALL_KEYS = ['major', 'minor'].flatMap((mode) => KEYS.map((k, i) => ({ name: keyName(`${k} ${mode}`), signature: KEYS[(i + (mode === 'minor' ? 3 : 0)) % 12] })));
 
 const within = (v, low, high, usual) => (Number.isFinite(+v) && +v ? Math.max(low, Math.min(high, Math.round(+v))) : usual);
 
