@@ -110,7 +110,6 @@ $('sample').addEventListener('click', async () => {
 // iPads say they are Macs, but no Mac has a touch screen
 const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const small = apple || /Android/.test(navigator.userAgent); // phones and tablets: little memory
-$('patience').hidden = small; // phones have too little memory for the second splitter
 /** A phone that locks itself stops the work, so keep the screen on until the song is written out. */
 let awake = null;
 async function stayAwake() {
