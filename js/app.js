@@ -118,10 +118,6 @@ async function stayAwake() {
 }
 document.addEventListener('visibilitychange', () => { if (worker && !document.hidden) stayAwake(); });
 
-// In a private window, Safari forgets the models as soon as the worker that saved them closes, unless the page holds on to the store too.
-let models = null;
-self.caches?.open('models-v1').then((store) => { models = store; }, () => {});
-
 let writing = false; // step 4: from the worker being done until the score is on the page
 // When a phone runs out of memory it closes the page and loads it again, without a word. Leaving in the normal way clears this.
 const remember = (on) => { try { if (on) sessionStorage.setItem('writing', 1); else sessionStorage.removeItem('writing'); } catch { /* storage off */ } };
@@ -147,34 +143,28 @@ $('form').addEventListener('submit', (e) => {
   showStep(data.get('full') ? 1 : 2, { instrument: data.get('instrument'), split: !!data.get('full') });
   $('bar').removeAttribute('value');
   if (!window.crossOriginIsolated) showError('Your browser is only letting this page use one processor core, so this will be very slow. Cancel, refresh the page with F5 and try again.');
-  const work = (job, give) => {
-    worker?.terminate();
-    const mine = worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    worker.onerror = () => { finish(); showError('Something went wrong while starting. Try the latest Chrome, Edge or Firefox.'); };
-    worker.onmessage = ({ data: m }) => {
-      if (worker !== mine) return; // cancelled just now
-      if (m.type === 'progress') {
-        $('stage').textContent = m.stage;
-        if (m.step) showStep(m.step);
-        if (m.value === null) $('bar').removeAttribute('value'); else $('bar').value = m.value;
-      } else if (m.type === 'split') work({ ...job, parts: m.parts }, Object.values(m.parts).flat().filter(Boolean).map((c) => c.buffer));
-      else if (m.type === 'error') { finish(); showError(m.message); } else {
-        writing = true;
-        showStep(4);
-        $('stage').textContent = 'Writing it out';
-        $('bar').removeAttribute('value');
-        setTimeout(() => { // let step 4 show first
-          if (!writing) return;
-          result = { ...m.result, name, mix, seconds, stem: m.stem, voice: m.voice };
-          $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto'; $('part').value = usualPart(result);
-          const made = fromRecording();
-          if (made) open(made); else { finish(); nothingFound(); }
-        }, 60);
-      }
-    };
-    worker.postMessage(job, give);
+  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker.onerror = () => { finish(); showError('Something went wrong while starting. Try the latest Chrome, Edge or Firefox.'); };
+  worker.onmessage = ({ data: m }) => {
+    if (m.type === 'progress') {
+      $('stage').textContent = m.stage;
+      if (m.step) showStep(m.step);
+      if (m.value === null) $('bar').removeAttribute('value'); else $('bar').value = m.value;
+    } else if (m.type === 'error') { finish(); showError(m.message); } else {
+      writing = true;
+      showStep(4);
+      $('stage').textContent = 'Writing it out';
+      $('bar').removeAttribute('value');
+      setTimeout(() => { // let step 4 show first
+        if (!writing) return;
+        result = { ...m.result, name, mix, seconds, stem: m.stem, voice: m.voice };
+        $('tuning').value = 'standard'; $('detail').value = 'normal'; $('capo').value = 'auto'; $('part').value = usualPart(result);
+        const made = fromRecording();
+        if (made) open(made); else { finish(); nothingFound(); }
+      }, 60);
+    }
   };
-  work({ mix, instrument: data.get('instrument'), full: !!data.get('full'), apple, small }, []);
+  worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full'), apple, small });
   stayAwake();
   remember(true);
 });
