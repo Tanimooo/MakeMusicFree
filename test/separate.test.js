@@ -25,3 +25,10 @@ test('results that do not add up to the song are done again another way', async 
   assert.equal(asked, 1);
   assert.ok(left.every((v) => Number.isFinite(v)) && Math.abs(left[20000] - L[20000]) < 0.02);
 });
+
+test('a song longer than one piece comes back at the same level all the way through', async () => {
+  const n = 2.2 * SEG | 0, L = Float32Array.from({ length: n }, (_, i) => Math.sin(i * 0.03)), R = L.slice();
+  const run = async (_, { mix: [x] }) => { const waves = new Float32Array(12 * SEG); waves.set(x, 4 * 2 * SEG); return { waves, spectra: new Float32Array(6 * SIZE) }; };
+  const [[left], [mono]] = await separate([L, R], [['guitar'], { names: ['guitar'], mono: true }], run);
+  for (let i = 0; i < n; i += 991) assert.ok(Math.abs(left[i] - L[i]) < 1e-3 && Math.abs(mono[i] - L[i]) < 1e-3, `sample ${i}`);
+});

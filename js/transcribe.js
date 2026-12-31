@@ -1,5 +1,5 @@
 // The whole pipeline: audio in, notes + beats + chords out. Runs in the page's worker and in the tests.
-import { toMono, halveRate } from './dsp.js';
+import { drop, toMono, halveRate } from './dsp.js';
 import { detectBeats, pairBars, usualCount } from './beats.js';
 import { pitchActivations, decodeNotes, frameTime } from './pitch.js';
 import { guitarNotes } from './guitarnet.js';
@@ -46,7 +46,11 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
     if (rest && share < 0.2) { target = rest; arranged = true; }
   }
   const mix22 = halveRate(mono), duration = mono.length / 44100;
-  const listen = (audio, step, text) => pitchActivations(audio, run, (p) => report(step, text, p));
+  const listen = async (audio, step, text) => {
+    const half = audio === mono ? mix22 : halveRate(audio), heard = await pitchActivations(half, run, (p) => report(step, text, p));
+    if (half !== mix22) drop(half);
+    return heard;
+  };
 
   let notes, forChords = null, guitar = null;
   if (instrument === 'drums') {
@@ -54,16 +58,17 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   } else if (instrument === 'piano') {
     notes = await pianoNotes(target, windows, run, (p) => report(2, 'Listening to the piano', p));
   } else {
-    guitar = await listen(target === mono ? mix22 : halveRate(target), 2, 'Listening to the guitar');
+    guitar = await listen(target, 2, 'Listening to the guitar');
     if (target === (rest ?? mono)) forChords = guitar; // no need to listen to the same thing twice
   }
 
+  if (stem && target !== rest && !stem.includes(target)) drop(target); // our own copy
   const counted = usualCount(steadyBeats(await detectBeats(mix22, run, (p) => report(3, 'Finding the beat', p)))), { beats } = counted;
   let { downbeats } = counted;
   let chords = [];
   if (instrument !== 'drums') {
     // chords come from everything except voice and drums when we have it
-    forChords ??= await listen(rest ? halveRate(rest) : mix22, 3, 'Working out the key and chords');
+    forChords ??= await listen(rest ?? mono, 3, 'Working out the key and chords');
     if (guitar) notes = guitarNotes(guitar, rest ? forChords : guitar);
     // in a slow song chords change between beats too, so look twice in each beat
     const slow = beats.length > 1 && (beats.at(-1) - beats[0]) / (beats.length - 1) > 0.5;
@@ -76,7 +81,7 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   if (instrument !== 'guitar') return heard;
   // what js/arrange.js needs to write a guitar part from the whole song
   heard.backing = rest ? decodeNotes(forChords, { low: 38, high: 88 }) : notes;
-  heard.tune = vocals ? decodeNotes(await listen(halveRate(vocals), 3, 'Working out the tune'), { low: 38, high: 84 }) : [];
+  heard.tune = vocals ? decodeNotes(await listen(vocals, 3, 'Working out the tune'), { low: 38, high: 84 }) : [];
   heard.level = beats.slice(1).map((end, b) => {
     const part = mono.subarray(Math.round(Math.max(0, beats[b]) * 44100), Math.round(end * 44100));
     return Math.round(10 * Math.log10(part.reduce((acc, v) => acc + v * v, 0) / (part.length || 1) + 1e-9));

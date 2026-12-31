@@ -51,7 +51,9 @@ async function readAudio(file) {
   let audio;
   try { audio = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('That file could not be read as audio. Try an MP3 or WAV.'); }
   if (audio.duration < 3) throw new Error('That file is shorter than 3 seconds. Pick a longer one.');
-  const left = audio.getChannelData(0), right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;
+  // memory the page and its worker can both use, so a phone doesn't need room for the song twice
+  const keep = (side) => { if (typeof SharedArrayBuffer === 'undefined') return side; const own = new Float32Array(new SharedArrayBuffer(side.byteLength)); own.set(side); return own; };
+  const left = keep(audio.getChannelData(0)), right = audio.numberOfChannels > 1 ? keep(audio.getChannelData(1)) : left;
   return { name: file.name.replace(/\.[^.]+$/, ''), mix: [left, right], seconds: +audio.duration.toFixed(2) };
 }
 const isText = (file) => /\.(md|markdown|txt)$/i.test(file.name) || file.type.startsWith('text/');
@@ -103,8 +105,29 @@ $('sample').addEventListener('click', async () => {
   $('sample').disabled = false;
 });
 
+// iPads say they are Macs, but no Mac has a touch screen
+const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const small = apple || /Android/.test(navigator.userAgent); // phones and tablets: little memory
+/** A phone that locks itself stops the work, so keep the screen on until the song is written out. */
+let awake = null;
+async function stayAwake() {
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (worker) awake = lock; else lock.release();
+  } catch { /* not possible here, or the battery is low */ }
+}
+document.addEventListener('visibilitychange', () => { if (worker && !document.hidden) stayAwake(); });
+
 let writing = false; // step 4: from the worker being done until the score is on the page
-function finish() { writing = false; worker?.terminate(); worker = null; $('busy').hidden = true; $('form').hidden = false; }
+// When a phone runs out of memory it closes the page and loads it again, without a word. Leaving in the normal way clears this.
+const remember = (on) => { try { if (on) sessionStorage.setItem('writing', 1); else sessionStorage.removeItem('writing'); } catch { /* storage off */ } };
+addEventListener('pagehide', () => remember(false));
+try {
+  if (sessionStorage.getItem('writing')) showError("Your browser ran out of memory and had to start this page again. Close your other tabs and apps, then try once more. If it keeps happening, use a computer: you can save the song there and open it here.");
+} catch { /* storage off */ }
+remember(false);
+
+function finish() { remember(false); awake?.release(); awake = null; writing = false; worker?.terminate(); worker = null; $('busy').hidden = true; $('form').hidden = false; }
 $('cancel').addEventListener('click', finish);
 
 $('form').addEventListener('submit', (e) => {
@@ -141,7 +164,9 @@ $('form').addEventListener('submit', (e) => {
       }, 60);
     }
   };
-  worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full') });
+  worker.postMessage({ mix, instrument: data.get('instrument'), full: !!data.get('full'), apple, small });
+  stayAwake();
+  remember(true);
 });
 
 function fromRecording() {

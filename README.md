@@ -11,6 +11,8 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/steps.js`: the 4-stage progress display; the worker moves it by sending `step: 1` to `4` with its progress messages
 - `samples/`: an original riff made by `tools/make_sample.py`, and what the app heard in it
 - `js/app.js`: file choosing, progress, showing the score, undo, playback
+- `models/splitter-lean.onnx`, `models/beats-lean.onnx`: for phones, the same results in a quarter of the memory (`tools/lean_splitter.py`, `tools/lean_beats.py`). iPhones never use the graphics card, because Safari closes the page
+- `js/models.js`: downloads and keeps the models. Never read them through a Blob: iPhones fail with "The I/O read operation failed"
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
 - `js/guitarnet.js`, `js/guitarweights.js`: a small network trained on made-up songs, which tells real guitar notes from ringing strings
 - `tools/practice/`: writes songs with known answers, scores the detection on them and on real recordings, and trains the network

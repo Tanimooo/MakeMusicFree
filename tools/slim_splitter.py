@@ -3,7 +3,8 @@
 The published Demucs file has 25,000 steps, because everything that depends only on the length of the input is worked
 out again on every run. The browser then needs over 6 GB to load it, or runs it slowly on the processor only.
 The input length never changes here, so this works those values out once. The result holds the steps but no weights:
-it points at the weights' places inside the published file, which the page downloads as it is.
+it points at the weights' places inside the published file. They are all in the last 55 MB of it, so the page downloads
+only that end (`from` in js/worker.js), and the places are counted from there.
 The step from sound to spectrum and back is left to js/separate.js, where a fast Fourier transform does it far quicker
 than the convolutions used here.
 """
@@ -112,6 +113,11 @@ for name, i in held:
     for k, v in dict(location='weights', offset=at, length=size).items():
         ref.external_data.add(key=k, value=str(v))
     init.append(ref)
+places = [e for i in init for e in i.external_data if e.key == 'offset']
+start = min(int(e.value) for e in places)
+print('the weights start at', start)
+for e in places:
+    e.value = str(int(e.value) - start)
 for name, v in stored.items():
     if name in used:
         init.append(numpy_helper.from_array(v, name))

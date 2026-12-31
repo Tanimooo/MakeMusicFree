@@ -2,19 +2,23 @@
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 import { refillPiano, transcribe } from './transcribe.js';
 import { separate } from './separate.js';
-import { fetchModel } from './models.js';
+import { fetchModel, saveModel } from './models.js';
+import { drop } from './dsp.js';
 import { toVoice } from './listen.js';
 
 const here = new URL('../', import.meta.url).href;
+// The end of the published splitter, where all its weights are.
+const SPLITTER = { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx', mb: 55, from: 81355445 };
+// Browsers keep these files for good, so give one that changes a new ?v=
+// lean: what phones run on the processor. The same results in far less memory (see tools/lean_splitter.py and lean_beats.py), but up to 20% slower.
 const MODELS = {
-  beats: { url: here + 'models/beats.onnx', mb: 83 },
+  beats: { url: here + 'models/beats.onnx', mb: 83, lean: { url: here + 'models/beats-lean.onnx', mb: 2, weights: { url: here + 'models/beats.onnx', mb: 83 } } },
   pitch: { url: here + 'models/pitch.onnx', mb: 0.3 },
-  piano: { url: here + 'models/piano.onnx', mb: 30, gpu: true, check: true },
+  piano: { url: here + 'models/piano.onnx', mb: 30, gpu: true, check: true, lean: { url: here + 'models/piano.onnx', mb: 30 } },
   'piano-heads': { url: here + 'models/piano-heads.onnx', mb: 2 },
   drums: { url: here + 'models/drums.onnx', mb: 1 },
   // the steps are ours (see tools/slim_splitter.py), the weights are read from the published file
-  splitter: { url: here + 'models/splitter.onnx', mb: 1, gpu: true,
-    weights: { url: 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx', mb: 136 } },
+  splitter: { url: here + 'models/splitter.onnx?v=2', mb: 1, gpu: true, weights: SPLITTER, lean: { url: here + 'models/splitter-lean.onnx', mb: 1, weights: SPLITTER } },
 };
 ort.env.wasm.wasmPaths = here + 'vendor/ort/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
@@ -26,17 +30,24 @@ const say = (stage, value) => postMessage({ type: 'progress', step, stage, value
 const report = (now, stage, value) => { step = now; say(stage, value); };
 
 const sessions = {};
-let gpuWorks = true;
+let gpuWorks = true, lean = false;
 const warm = new Set();
 async function graphicsCard() {
   const card = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
   return card && !(card.info?.isFallbackAdapter ?? card.isFallbackAdapter); // a pretend one is slower than the processor
 }
 
-async function session(name, allowGpu = true) {
-  const m = MODELS[name], data = await fetchModel(m, say);
-  const options = m.weights ? { externalData: [{ path: 'weights', data: await fetchModel(m.weights, say) }] } : {};
+/** Starts a model. The library has its own copy of the files afterwards, so ours can go. */
+async function start(lib, m, options) {
+  const data = await fetchModel(m, say), weights = m.weights && await fetchModel(m.weights, say);
   say('Starting up', null);
+  const s = await lib.InferenceSession.create(data, { ...options, ...(weights && { externalData: [{ path: 'weights', data: weights }] }) });
+  drop(data, ...(weights ? [weights] : []));
+  return { lib, s };
+}
+
+async function session(name, allowGpu = true) {
+  const m = MODELS[name];
   if (m.gpu && allowGpu && gpuWorks && (await graphicsCard())) {
     try {
       const gpu = await import('../vendor/ort/ort.webgpu.min.mjs');
@@ -44,10 +55,12 @@ async function session(name, allowGpu = true) {
       gpu.env.wasm.numThreads = 1;
       gpu.env.webgpu.powerPreference = 'high-performance';
       gpu.env.logLevel = 'error';
-      return { lib: gpu, s: await gpu.InferenceSession.create(data, { ...options, executionProviders: ['webgpu'] }) };
+      return await start(gpu, m, { executionProviders: ['webgpu'] });
     } catch (e) { console.warn('The graphics card cannot be used, so the processor does the work', e); }
   }
-  return { lib: ort, s: await ort.InferenceSession.create(data, { ...options, executionProviders: ['wasm'] }) };
+  // the library rewrites models to make them faster, which takes hundreds of MB more
+  if (lean && m.lean) return start(ort, m.lean, { executionProviders: ['wasm'], graphOptimizationLevel: 'disabled' });
+  return start(ort, m, { executionProviders: ['wasm'] });
 }
 
 /** From the graphics card to the processor. False if it was on the processor already. */
@@ -101,13 +114,18 @@ async function free(name) {
   await s?.s.release();
 }
 
-onmessage = async ({ data: { mix, instrument, full } }) => {
+onmessage = async ({ data: { mix, instrument, full, apple, small } }) => {
+  // On iPhones and iPads the graphics card version of ONNX Runtime takes gigabytes just to start, and the page gets closed
+  // (https://bugs.webkit.org/show_bug.cgi?id=304810).
+  if (apple) gpuWorks = false;
+  lean = small;
   try {
     let stem = null, harmony = null, vocals = null, voice = null; // voice is for the lyrics, if someone asks for them later
     step = full ? 1 : 2;
+    if (lean) await saveModel(MODELS.beats.lean.weights, say);
     if (full) {
       const groups = [[instrument]];
-      if (instrument !== 'drums') groups.push(['bass', 'other', 'guitar', 'piano']);
+      if (instrument !== 'drums') groups.push({ names: ['bass', 'other', 'guitar', 'piano'], mono: true });
       if (instrument === 'piano') groups.push({ names: ['other'], mono: true }, { names: ['guitar'], mono: true });
       const wanted = [...groups, { names: ['vocals'], mono: true }];
       let first = null; // the time left is measured from the first finished piece, not from the download
@@ -120,9 +138,12 @@ onmessage = async ({ data: { mix, instrument, full } }) => {
       await free('splitter');
       const sung = split.pop();
       voice = toVoice(sung);
-      if (instrument === 'guitar') [vocals] = sung; // the tune of a guitar arrangement
+      if (instrument === 'guitar') [vocals] = sung; else drop(sung[0]); // the tune of a guitar arrangement
       [stem, harmony = null] = split;
-      if (instrument === 'piano') refillPiano(stem, split[2][0], split[3][0]);
+      if (instrument === 'piano') {
+        refillPiano(stem, split[2][0], split[3][0]);
+        drop(split[2][0], split[3][0]);
+      }
     }
     const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
     const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows }, run, report);
