@@ -1,7 +1,7 @@
 /* Page layout. Colours, fonts, keys and stickers are in theme.css. */
 :root { --rail: 60px; --menu: min(400px, calc(100vw - var(--rail))); --side: clamp(18px, 4vw, 60px); --ease: cubic-bezier(0.7, 0, 0.2, 1); }
 html { scroll-behavior: smooth; scroll-padding-top: 16px; }
-html { overflow-x: hidden; } body { overflow-x: clip; } /* both: with only one, phones make the page as wide as whatever sticks out */
+html { overflow-x: hidden; overscroll-behavior-x: none; touch-action: manipulation; } body { overflow-x: clip; } /* both: with only one, phones make the page as wide as whatever sticks out */
 
 /* side rail and sliding menu */
 #rail { position: fixed; inset: 0 auto 0 0; width: var(--rail); background: var(--white); border-right: var(--rule); z-index: 20; }
