@@ -4,8 +4,13 @@
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
-  if (new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(fetch(e.request, { cache: e.request.cache === 'default' ? 'no-cache' : e.request.cache }).then((r) => {
+  const { url, method, cache, destination, mode } = e.request;
+  if (method !== 'GET' || new URL(url).origin !== location.origin) return;
+  // without a connection the kept copy will do
+  const answer = fetch(e.request, { cache: cache === 'default' ? 'no-cache' : cache }).catch(() => fetch(e.request));
+  // Only pages and workers need the headers. Everything else goes through untouched, so there is less to go wrong.
+  if (mode !== 'navigate' && !/worker/.test(destination)) { e.respondWith(answer); return; }
+  e.respondWith(answer.then((r) => {
     if (!r.status) return r;
     const headers = new Headers(r.headers);
     headers.set('Cross-Origin-Opener-Policy', 'same-origin');

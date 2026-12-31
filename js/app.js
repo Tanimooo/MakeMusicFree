@@ -36,7 +36,13 @@ if ('serviceWorker' in navigator && !window.crossOriginIsolated && window.isSecu
     await navigator.serviceWorker.ready;
     // a forced refresh (Ctrl+Shift+R) skips the service worker, so this can be needed again later in the same tab
     const last = +sessionStorage.getItem('reloaded');
-    if (Date.now() - last > 10000 && !song && !sheet) { sessionStorage.setItem('reloaded', Date.now()); location.reload(); }
+    if (Date.now() - last <= 10000) return;
+    // not while something is open or on its way, or it would vanish
+    while (document.querySelector('dialog[open]') || $('sample').disabled || $('file').files.length) {
+      if (song || sheet) return;
+      await new Promise((r) => { setTimeout(r, 300); });
+    }
+    if (!song && !sheet) { sessionStorage.setItem('reloaded', Date.now()); location.reload(); }
   }).catch(() => {});
 }
 
@@ -403,8 +409,11 @@ function select(next) {
 function setPen(d) {
   pen = selected.pen = d;
   const { voice, t } = selected;
-  if (eventAt(shown(), voice, t)) changeNotes((s) => { const ev = eventAt(s, voice, t); setLength(ev, fitLength(s, voice, ev.t, d)); });
-  else { refreshPanel(); mark(); }
+  const now = eventAt(shown(), voice, t);
+  if (now) {
+    changeNotes((s) => { const ev = eventAt(s, voice, t); setLength(ev, fitLength(s, voice, ev.t, d)); });
+    if (d > eventAt(shown(), voice, t)?.d) $('note').textContent = "That's as long as this note can get here.";
+  } else { refreshPanel(); mark(); }
 }
 
 /** What the Simplifier leaves on the page. Edits work from this, never from notes nobody can see. */
@@ -794,4 +803,5 @@ try {
   }
 } catch { /* nothing usable saved */ }
 
-window.appReady = true; // js/home.js checks this
+if ($('file').files[0]) choose($('file').files[0]); // picked while the page was still loading
+window.startApp(); // in index.html: does the clicks that came too early. Keep this last.
