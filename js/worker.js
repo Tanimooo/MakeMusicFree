@@ -2,7 +2,8 @@
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 import { refillPiano, transcribe } from './transcribe.js';
 import { separate } from './separate.js';
-import { findAlone } from './guitarsplit.js';
+import { splitBand } from './bandsplit.js';
+import { findAlone, loudest } from './guitarsplit.js';
 import { fetchModel, saveModel } from './models.js';
 import { drop } from './dsp.js';
 import { toVoice } from './listen.js';
@@ -21,7 +22,12 @@ const MODELS = {
   drums: { url: here + 'models/drums.onnx', mb: 1 },
   // the steps are ours (see tools/slim_splitter.py), the weights are read from the published file
   splitter: { url: here + 'models/splitter.onnx?v=2', mb: 1, gpu: true, weights: SPLITTER, lean: { url: here + 'models/splitter-lean.onnx', mb: 1, weights: SPLITTER } },
-  'guitar-splitter': { url: here + 'models/guitar-splitter.onnx', mb: 27, gpu: true, check: true }, // see tools/guitar_splitter.py
+  // drums, bass, voice and the rest; see tools/scnet_splitter.py. A graphics card cannot do all of its steps
+  'band-splitter': { url: here + 'models/band-splitter.onnx', mb: 18, lean: { url: here + 'models/band-splitter.onnx', mb: 18 } },
+  // guitar and piano; see tools/guitar_splitter.py
+  'guitar-splitter': { url: here + 'models/guitar-splitter.onnx', mb: 27, gpu: true, check: true, lean: { url: here + 'models/guitar-splitter-lean.onnx', mb: 31 } },
+  // guitar only, better still, but too much work for a processor; see tools/mega_splitter.py. short: what to check it on
+  'guitar-mega': { url: here + 'models/guitar-mega.onnx', mb: 42, gpu: true, check: true, short: loudest, only: 'gpu' },
 };
 ort.env.wasm.wasmPaths = here + 'vendor/ort/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, Math.max(1, navigator.hardwareConcurrency - 1)) : 1;
@@ -95,9 +101,14 @@ async function run(name, feeds, wanted) {
     if (lib === ort) return plain;
     if (took > (warm.has(name) ? 10 : 60)) await toProcessor(name);
     else if (MODELS[name].check && !warm.has(name)) { // compare the first results with the processor's
-      const { s: careful } = await session(name, false), right = await careful.run(inputs(ort, feeds), ...(wanted ? [wanted] : []));
-      if (Object.keys(plain).every((k) => close(plain[k], right[k].data))) await careful.release();
-      else {
+      const { s: careful } = await session(name, false), some = MODELS[name].short?.(feeds), names = wanted ? [wanted] : [];
+      const mine = some ? Object.fromEntries(Object.entries(await s.run(inputs(lib, some), ...names)).map(([k, t]) => [k, t.data])) : plain;
+      const right = await careful.run(inputs(ort, some ?? feeds), ...names);
+      if (Object.keys(mine).every((k) => close(mine[k], right[k].data))) await careful.release();
+      else if (some) { // the processor would take too long over the whole piece
+        await careful.release();
+        throw new Error('The graphics card got its sums wrong');
+      } else {
         await toProcessor(name);
         sessions[name] = { lib: ort, s: careful };
         for (const k of Object.keys(plain)) plain[k] = right[k].data;
@@ -105,13 +116,13 @@ async function run(name, feeds, wanted) {
     }
     warm.add(name);
   } catch (e) {
-    if (!(await toProcessor(name))) throw e;
+    if (!(await toProcessor(name)) || MODELS[name].only) throw e;
     console.warn('The graphics card gave up, so the processor takes over', e);
     return run(name, feeds, wanted);
   }
   return plain;
 }
-const engine = async (name) => ((await sessions[name])?.lib === ort ? 'processor' : 'graphics card');
+const engine = async (name) => ((await sessions[name])?.lib === ort || !gpuWorks || !MODELS[name].gpu ? 'processor' : 'graphics card');
 async function free(name) {
   const s = await sessions[name];
   delete sessions[name];
@@ -121,26 +132,87 @@ async function free(name) {
 const timeLeft = (s) => `about ${s > 90 ? `${Math.round(s / 60)} min` : `${Math.ceil(s)} s`} left`;
 const PATIENCE = 150; // seconds
 
-/**
- * The guitar or piano alone, from a splitter that is better at just those. It is slow without a graphics card, so when it
- * would take more than PATIENCE it gives up (null), unless the person chose to wait.
- */
+/** The guitar or piano alone, from splitters that are better at just those. Null if none of them can do it in time. */
 async function listenAgain(mix, instrument, patient) {
-  const name = 'guitar-splitter';
+  if (instrument === 'guitar' && !lean && gpuWorks && (await graphicsCard())) {
+    const best = await listenWith('guitar-mega', mix, instrument, (using, left) => using === 'graphics card' && (patient || left <= PATIENCE));
+    if (best) return best;
+  }
+  return listenWith('guitar-splitter', mix, instrument, (using, left) => using === 'graphics card' || patient || left <= PATIENCE);
+}
+
+/** goOn(using, seconds left) is asked after each piece; if it says no, the splitter gives up (null). also: see findAlone(). */
+async function listenWith(name, mix, instrument, goOn, also = null) {
   try {
-    await (sessions[name] ??= session(name));
+    sessions[name] ??= session(name);
+    await sessions[name];
+    if (!goOn(await engine(name), 0)) return null;
     let at = performance.now(), pieces = 0;
     return await findAlone(mix, instrument, run, async (p) => {
       const now = performance.now(), left = (((now - at) / 1000) * ++pieces * (1 - p)) / p, using = await engine(name);
       at = now;
-      if (using === 'processor' && !patient && left > PATIENCE) return false;
-      report(1, `Listening again for just the ${instrument}, using your ${using} (${timeLeft(left)})`, p);
+      const known = pieces > 1 || using === 'processor'; // the first piece on a graphics card includes getting it ready
+      if (!goOn(using, known ? left : 0)) return false;
+      report(1, `Listening again for just the ${instrument}, using your ${using}${known ? ` (${timeLeft(left)})` : ''}`, p);
       return true;
-    });
+    }, name, also);
   } catch (e) {
-    console.warn('The second splitter did not work, so the first one has to do', e); // no connection, or too little memory
+    console.warn(`${name} did not work, so another splitter has to do`, e); // no connection, or too little memory
     return null;
   } finally { await free(name).catch(() => {}); }
+}
+
+/** A progress report for the first split, with the time left measured from the first finished piece, not from the download. */
+function splitting(name) {
+  let first = null;
+  return async (p) => {
+    const using = await engine(name);
+    first ??= { at: performance.now(), p };
+    const left = p > first.p ? ((performance.now() - first.at) / 1000) * ((1 - p) / (p - first.p)) : null;
+    report(1, `Splitting the song into instruments, using your ${using}${left ? ` (${timeLeft(left)})` : ''}`, p);
+  };
+}
+
+/**
+ * The quick way on a processor: SCNet for the voice, the drums and the harmony, and the second splitter for the guitar or
+ * the piano, without Demucs. Null if it does not work out. Gives { stem, harmony, sung, pianoShare }.
+ */
+async function splitWithoutDemucs(mix, instrument) {
+  const drums = instrument === 'drums', groups = [{ names: ['vocals'], mono: true }, drums ? ['drums'] : { names: ['bass', 'other'], mono: true }, ...(instrument === 'guitar' ? [{ names: ['other'], power: true }] : [])];
+  try {
+    const [sung, other, power] = await splitBand(mix, groups, run, splitting('band-splitter'));
+    await free('band-splitter');
+    if (drums) return { stem: other, harmony: null, sung };
+    const keys = { name: 'piano', power: 0 }, guitar = instrument === 'guitar'; // see splitWithDemucs for what it is for
+    const stem = await listenWith('guitar-splitter', mix, instrument, () => true, guitar ? keys : null);
+    if (stem) return { stem, harmony: other, sung, pianoShare: guitar ? keys.power / (power || 1) : null };
+    drop(sung[0], other[0]);
+  } catch (e) {
+    console.warn('SCNet did not work, so Demucs takes over', e);
+    await free('band-splitter').catch(() => {});
+  }
+  return null;
+}
+
+/** Demucs for everything, and then, if there is time and memory for it, a better splitter for the guitar or the piano. */
+async function splitWithDemucs(mix, instrument, patient) {
+  const groups = [[instrument]];
+  if (instrument !== 'drums') groups.push({ names: ['bass', 'other', 'guitar', 'piano'], mono: true });
+  if (instrument === 'piano') groups.push({ names: ['other'], mono: true }, { names: ['guitar'], mono: true });
+  // how much of the song is piano; the splitter often takes a piano for a guitar, so the two count together
+  if (instrument === 'guitar') groups.push({ names: ['guitar', 'piano'], power: true }, { names: ['guitar', 'piano', 'other'], power: true });
+  const split = await separate(mix, [...groups, { names: ['vocals'], mono: true }], run, splitting('splitter'), () => toProcessor('splitter'));
+  await free('splitter');
+  const sung = split.pop();
+  let [stem, harmony = null] = split;
+  const pianoShare = instrument === 'guitar' ? split[2] / (split[3] || 1) : null;
+  if (instrument === 'piano') {
+    refillPiano(stem, split[2][0], split[3][0]);
+    drop(split[2][0], split[3][0]);
+  }
+  const better = instrument === 'drums' || lean ? null : await listenAgain(mix, instrument, patient);
+  if (better) { drop(...stem); stem = better; }
+  return { stem, harmony, sung, pianoShare, rushed: instrument !== 'drums' && !better && !patient };
 }
 
 onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) => {
@@ -153,31 +225,13 @@ onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) =
     step = full ? 1 : 2;
     if (lean) await saveModel(MODELS.beats.lean.weights, say);
     if (full) {
-      const groups = [[instrument]];
-      if (instrument !== 'drums') groups.push({ names: ['bass', 'other', 'guitar', 'piano'], mono: true });
-      if (instrument === 'piano') groups.push({ names: ['other'], mono: true }, { names: ['guitar'], mono: true });
-      // how much of the song is piano; the splitter often takes a piano for a guitar, so the two count together
-      if (instrument === 'guitar') groups.push({ names: ['guitar', 'piano'], power: true }, { names: ['guitar', 'piano', 'other'], power: true });
-      const wanted = [...groups, { names: ['vocals'], mono: true }];
-      let first = null; // the time left is measured from the first finished piece, not from the download
-      const split = await separate(mix, wanted, run, async (p) => {
-        const using = await engine('splitter');
-        first ??= { at: performance.now(), p };
-        const left = p > first.p ? ((performance.now() - first.at) / 1000) * ((1 - p) / (p - first.p)) : null;
-        report(1, `Splitting the song into instruments, using your ${using}${left ? ` (${timeLeft(left)})` : ''}`, p);
-      }, () => toProcessor('splitter'));
-      await free('splitter');
-      const sung = split.pop();
-      voice = toVoice(sung);
-      if (instrument === 'guitar') [vocals] = sung; else drop(sung[0]); // the tune of a guitar arrangement
-      [stem, harmony = null] = split;
-      if (instrument === 'guitar') pianoShare = split[2] / (split[3] || 1);
-      if (instrument === 'piano') {
-        refillPiano(stem, split[2][0], split[3][0]);
-        drop(split[2][0], split[3][0]);
-      }
-      const better = instrument === 'drums' || lean ? null : await listenAgain(mix, instrument, patient); // too much for a phone
-      if (better) { drop(...stem); stem = better; } else rushed = instrument !== 'drums' && !lean && !patient;
+      // Demucs is the one that can use a graphics card; without one, SCNet is faster, and on a phone it leaves room for a better guitar or piano
+      const quick = (instrument === 'drums' || patient) && (lean || !gpuWorks || !(await graphicsCard())) ? await splitWithoutDemucs(mix, instrument) : null;
+      const split = quick ?? await splitWithDemucs(mix, instrument, patient);
+      ({ stem, harmony, pianoShare = null } = split);
+      rushed = !!split.rushed;
+      voice = toVoice(split.sung);
+      if (instrument === 'guitar') [vocals] = split.sung; else drop(split.sung[0]); // the tune of a guitar arrangement
     }
     const windows = async () => new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer());
     const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows, pianoShare, lean }, run, report);

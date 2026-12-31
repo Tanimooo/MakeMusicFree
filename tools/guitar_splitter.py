@@ -7,6 +7,7 @@ guitar and the piano in a song. This writes the same network out plainly, with a
   difference is some 20 dB below the sound itself
 - attention over time goes a few bands at a time, and nothing takes more than eight inputs, because of the limits of
   graphics cards
+With a third argument it works in smaller slices, which needs less memory: models/guitar-splitter-lean.onnx, for phones.
 Needs torch, onnx and onnxruntime.
 """
 import sys
@@ -70,15 +71,19 @@ class Think(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, slices):
+    def __init__(self, slices, thoughts=1):
         super().__init__()
-        self.layers, self.slices = nn.ModuleList([nn.ModuleList([Attention(), Think()])]), slices
+        self.layers, self.slices, self.thoughts = nn.ModuleList([nn.ModuleList([Attention(), Think()])]), slices, thoughts
 
     def forward(self, x):
         attend, think = self.layers[0]
-        size = x.shape[0] // self.slices
-        x = join([attend(x[i * size:(i + 1) * size]) for i in range(self.slices)], 0) + x
-        return think(x) + x
+        x = sliced(attend, x, self.slices) + x
+        return sliced(think, x, self.thoughts) + x
+
+
+def sliced(work, x, slices):
+    cuts = [round(i * int(x.shape[0]) / slices) for i in range(slices + 1)]
+    return join([work(x[a:b]) for a, b in zip(cuts, cuts[1:])], 0)
 
 
 def join(parts, dim):
@@ -115,10 +120,10 @@ class Mask(nn.Module):
 
 class Splitter(nn.Module):
     """spec: [time, 1025 pitches x (left real, left imaginary, right real, right imaginary)]. Gives what to multiply it by for each stem."""
-    def __init__(self):
+    def __init__(self, lean=False):
         super().__init__()
         self.band_split, self.final_norm = Bands(), Norm(DIM)
-        self.layers = nn.ModuleList([nn.ModuleList([Block(6), Block(1)]) for _ in range(DEPTH)])
+        self.layers = nn.ModuleList([nn.ModuleList([Block(24, 6), Block(8, 6)] if lean else [Block(6), Block(1)]) for _ in range(DEPTH)])
         self.mask_estimators = nn.ModuleList([Mask() for _ in STEMS])
 
     def forward(self, spec):
@@ -129,15 +134,8 @@ class Splitter(nn.Module):
         return tuple(m(x) for m in self.mask_estimators)
 
 
-def main(source, target):
-    torch.set_grad_enabled(False)
-    net = Splitter().eval()
-    weights = {k: v.float() for k, v in torch.load(source, map_location='cpu', weights_only=True).items() if not k.startswith('mask_estimators.2.')}  # "other" is not used
-    print(net.load_state_dict(weights))
-    spec = torch.randn(FRAMES, 4100)
-    torch.onnx.export(net, (spec,), target, input_names=['spec'], output_names=STEMS, opset_version=20, dynamo=False)
-
-    # work out everything that never changes, then store the big tables in 8 bits
+def shrink(target):
+    """Works out everything that never changes, then stores the big tables in 8 bits."""
     options = ort.SessionOptions()
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     options.optimized_model_filepath = target
@@ -158,10 +156,26 @@ def main(source, target):
     graph.node.extend(nodes)
     onnx.save(model, target)
 
+
+def main(source, target, lean=False):
+    torch.set_grad_enabled(False)
+    net = Splitter(lean).eval()
+    weights = {k: v.float() for k, v in torch.load(source, map_location='cpu', weights_only=True).items() if not k.startswith('mask_estimators.2.')}  # "other" is not used
+    print(net.load_state_dict(weights))
+    spec = torch.randn(FRAMES, 4100)
+    torch.onnx.export(net, (spec,), target, input_names=['spec'], output_names=STEMS, opset_version=20, dynamo=False)
+
+    shrink(target)
+    if lean:  # ONNX Runtime plans less far ahead, and needs less memory, when it is not told the length beforehand
+        model = onnx.load(target)
+        for v in [*model.graph.input, *model.graph.output]:
+            v.type.tensor_type.shape.dim[0].dim_param = 'time'
+        onnx.save(model, target)
+
     out = ort.InferenceSession(target).run(None, {'spec': spec.numpy()})
     for name, a, b in zip(STEMS, net(spec), out):
         print(name, 'differs by', round(float(10 * np.log10(((a.numpy() - b) ** 2).sum() / (b ** 2).sum())), 1), 'dB')
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])

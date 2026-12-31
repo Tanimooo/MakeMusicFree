@@ -28,3 +28,11 @@ test('the spectrum is laid out as the model wants it: time, pitch, then left and
   const s = spectrum(x), at = (100 * 1025 + 50) * 4;
   assert.ok(Math.hypot(s[at], s[at + 1]) > 500 && Math.hypot(s[at + 2], s[at + 3]) < 0.01);
 });
+
+test('it can say how strong the guitar and the piano are together', async () => {
+  const both = async (_, { spec: [s] }, wanted) => Object.fromEntries(wanted.map((name) => [name, Float32Array.from(s, (_v, i) => (i % 2 ? 0 : 0.5))]));
+  const x = [L.slice(0, 200000), R.slice(0, 200000)], also = { name: 'piano', power: 0 };
+  await findAlone(x, 'guitar', both, undefined, undefined, also);
+  const whole = x[0].reduce((sum, v, i) => sum + (v + x[1][i]) ** 2, 0);
+  assert.ok(Math.abs(also.power / whole - 1) < 0.01);
+});

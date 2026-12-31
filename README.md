@@ -17,6 +17,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 - `js/worker.js`: runs the models in the background; `js/transcribe.js` is the pipeline (`separate`, `beats`, `pitch`, `piano`, `drums`, `chords`)
 - `js/guitarnet.js`, `js/guitarweights.js`: a small network trained on made-up songs, which tells real guitar notes from ringing strings
 - `tools/practice/`: writes songs with known answers, scores the detection on them and on real recordings, and trains the network
+- Splitters. With a graphics card: Demucs (`js/separate.js`), then Mega 53 for guitar or BS-RoFormer for piano (both `js/guitarsplit.js`). Without one: SCNet (`js/bandsplit.js`) for drums, SCNet and BS-RoFormer for "Take your time", else Demucs, plus BS-RoFormer if the song is short. When one fails or takes too long the next one takes over (`js/worker.js`)
 - `js/steady.js`: counts the whole song at one speed, because the beat model can change between double and half
 - `js/rhythm.js`: finds the song's own rhythm in the drums and the band, and turns it into strumming patterns
 - `js/keys.js`: moves what the piano and the band play onto guitar, for songs that are mostly piano
@@ -63,6 +64,8 @@ This app must stay free of charge: the drum model and the guitar splitter are no
 | [ADTOF](https://github.com/MZehren/ADTOF) (`models/drums.onnx`, converted from [ADTOF-pytorch](https://github.com/xavriley/ADTOF-pytorch)) | CC BY-NC-SA 4.0 |
 | [Demucs](https://github.com/adefossez/demucs) htdemucs_6s, downloaded from [Hugging Face](https://huggingface.co/StemSplitio/htdemucs-6s-onnx) when needed | code MIT, weights probably non-commercial |
 | [BS-RoFormer piano and guitar](https://huggingface.co/becruily/bs-roformer-piano-guitar) by becruily (`models/guitar-splitter.onnx`, converted and stored in 8 bits by `tools/guitar_splitter.py`) | CC BY-NC 4.0 |
+| MVSep Mega 53 by ZFTurbo and others ([its guitar part](https://huggingface.co/lumabeat/mvsep-mega53-guitar), from [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training); `models/guitar-mega.onnx`, converted by `tools/mega_splitter.py`) | MIT |
+| [SCNet](https://github.com/starrytong/SCNet) (`models/band-splitter.onnx`, converted by `tools/scnet_splitter.py`) | MIT |
 | [Whisper](https://github.com/openai/whisper) base or small, downloaded from [Hugging Face](https://huggingface.co/onnx-community/whisper-base_timestamped) when lyrics are asked for (`models/whisper-words.json` is its word list) | MIT |
 | [alphaTab](https://alphatab.net) | MPL 2.0 |
 | [ONNX Runtime](https://onnxruntime.ai) | MIT |
