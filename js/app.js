@@ -409,8 +409,11 @@ function select(next) {
 function setPen(d) {
   pen = selected.pen = d;
   const { voice, t } = selected;
-  if (eventAt(shown(), voice, t)) changeNotes((s) => { const ev = eventAt(s, voice, t); setLength(ev, fitLength(s, voice, ev.t, d)); });
-  else { refreshPanel(); mark(); }
+  const now = eventAt(shown(), voice, t);
+  if (now) {
+    changeNotes((s) => { const ev = eventAt(s, voice, t); setLength(ev, fitLength(s, voice, ev.t, d)); });
+    if (d > eventAt(shown(), voice, t)?.d) $('note').textContent = "That's as long as this note can get here.";
+  } else { refreshPanel(); mark(); }
 }
 
 /** What the Simplifier leaves on the page. Edits work from this, never from notes nobody can see. */
