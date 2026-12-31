@@ -6,12 +6,12 @@ import { parsePitch } from './editor.js';
 
 const FORMAT = 1, LONGEST = 3e6; // characters; a long, busy song is about 0.1 million
 const END = 'End of song';
-const DRUM_NAMES = { 35: 'Kick', 38: 'Snare', 42: 'HiHat', 47: 'Tom', 49: 'Crash' };
+const DRUM_NAMES = { 35: 'Kick', 38: 'Snare', 42: 'HiHat', 47: 'Tom', 49: 'Crash', 46: 'OpenHat', 51: 'Ride', 48: 'HighTom', 43: 'FloorTom' };
 const DRUM_PITCHES = Object.fromEntries(Object.entries(DRUM_NAMES).map(([p, name]) => [name.toLowerCase(), +p]));
 const NOTE_HELP = {
-  guitar: '5/3 is string 5 (1 is the thinnest), fret 3',
+  guitar: '5/3 is string 5 (1 is the thinnest), fret 3. An h after the fret is a hammer-on or pull-off into the next note, an s is a slide',
   piano: 'C4 is middle C',
-  drums: 'the drums are Kick, Snare, HiHat, Tom and Crash',
+  drums: 'the drums are Kick, Snare, HiHat, OpenHat, Ride, Crash, HighTom, Tom and FloorTom',
 };
 /** One line of text without anything that could be taken for the next line. */
 const flat = (s) => String(s ?? '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim();
@@ -26,7 +26,7 @@ export function writeSong(sheet) {
 
   out.push(`# ${flat(sheet.title)}`, '',
     'A song saved from TrainTanmay Music. Copy all of this text, or keep the file, and open it at https://tanimooo.github.io/MakeMusicFree/ to play it and keep editing.', '',
-    `You can change it here too. Each line under Notes is a bar. Every note has its start and length, with ${BEAT} steps to a beat, so 0+${BEAT} is one beat long at the start of the bar. After that come the notes: ${NOTE_HELP[sheet.instrument]}. The number after ~ is how sure the app was, out of 100. Leave it off for notes you know are right.${sheet.voices[0].some((e) => e.stroke) ? ' A D or U after the length is a down or up strum, small when it is soft.' : ''}`, '');
+    `You can change it here too. Each line under Notes is a bar. Every note has its start and length, with ${BEAT} steps to a beat, so 0+${BEAT} is one beat long at the start of the bar. After that come the notes: ${NOTE_HELP[sheet.instrument]}.${sheet.sync ? ' The number after ~ is how sure the app was, out of 100. Leave it off for notes you know are right.' : ''}${sheet.voices[0].some((e) => e.stroke) ? ' A D or U after the length is a down or up strum, small when it is soft.' : ''}`, '');
   setting('format', FORMAT);
   setting('instrument', sheet.instrument);
   setting('tempo', sheet.tempo);
@@ -52,7 +52,7 @@ export function writeSong(sheet) {
     section('Lyrics', sheet.lyrics.map((l) => l.words.map((w) => ({ ...w, text: String(w.text).replace(/[\s\p{Cc}]+/gu, '') })).filter((w) => w.text)
       .map((w) => `${place(Math.round(w.t))}+${Math.round(w.d)} ${w.text}`).join(' ')).filter(Boolean));
   }
-  const write = guitar ? (n) => `${6 - n.s}/${n.f}` : sheet.instrument === 'piano' ? (n) => pitchName(n.p) : (n) => DRUM_NAMES[n.p];
+  const write = guitar ? (n) => `${6 - n.s}/${n.f}${n.x ?? ''}` : sheet.instrument === 'piano' ? (n) => pitchName(n.p) : (n) => DRUM_NAMES[n.p];
   sheet.voices.forEach((voice, i) => {
     const bars = Array.from({ length: sheet.bars }, (_, b) => [`${b + 1}`]);
     for (const ev of voice) if (ev.n.length) bars[Math.floor(ev.t / len)]?.push(`${ev.t % len}+${ev.d}${ev.stroke ?? ''} ${ev.n.map((n) => write(n) + (n.c === undefined ? '' : `~${Math.round(n.c * 100)}`)).join(' ')}`);
@@ -118,7 +118,7 @@ export function readSong(text) {
   const perBar = number('beats per bar', 1, 12), bars = number('bars', 1, 2000), len = perBar * BEAT, stop = bars * len;
   const triplets = (set['triplet beats'] ?? '').split(' ').filter((x) => /^\d+$/.test(x)).map((x) => x - 1).filter((b) => b >= 0 && b < bars * perBar);
   const inThrees = new Set(triplets), step = (t) => (inThrees.has(Math.floor(t / BEAT)) ? 4 : 3);
-  const minor = /^(\S+) (major|minor)$/.exec(set.key ?? ''), tonic = KEYS.indexOf(minor?.[1]);
+  const minor = /^(\S+) (major|minor)$/.exec(set.key ?? ''), tonic = KEYS.indexOf({ 'C#': 'Db', 'G#': 'Ab' }[minor?.[1]] ?? minor?.[1]);
 
   /** "3:24" to ticks from the start of the song */
   const place = (bar, tick) => (bar - 1) * len + +tick;
@@ -128,8 +128,8 @@ export function readSong(text) {
     const [, name, sure] = /^([^~]+)(?:~(\d{1,3}))?$/.exec(text) ?? [];
     let note = null;
     if (guitar) {
-      const m = /^([1-6])\/(\d{1,2})$/.exec(name);
-      if (m && +m[2] <= 24) note = { s: 6 - m[1], f: +m[2] };
+      const m = /^([1-6])\/(\d{1,2})([hs])?$/.exec(name);
+      if (m && +m[2] <= 24) note = { s: 6 - m[1], f: +m[2], ...(m[3] && { x: m[3] }) };
     } else {
       const p = piano ? parsePitch(name ?? '') : Object.hasOwn(DRUM_PITCHES, name?.toLowerCase() ?? '') ? DRUM_PITCHES[name.toLowerCase()] : null;
       if (p !== null) note = { p };
@@ -212,7 +212,7 @@ export function readSong(text) {
     chords: [...chords].sort((a, b) => a[0] - b[0]).map(([t, name]) => ({ t, name })), shapes: Object.fromEntries(shapes),
     strum: strum?.length === perBar * 2 && strum.every((s) => ['', 'D', 'd', 'U', 'u'].includes(s)) ? strum : null,
     voices: piano ? [readVoice(parts.notes), readVoice(parts.left)] : [readVoice(parts.notes)],
-    ...(guitar && ['recorded', 'tune', 'strum'].includes(set['guitar part']) && { part: set['guitar part'] }),
+    ...(guitar && ['recorded', 'tune', 'strum', 'piano'].includes(set['guitar part']) && { part: set['guitar part'] }),
     ...(set['chords pasted'] === 'yes' && { pasted: true }),
     ...(set.simplifier && { simplify: number('simplifier', 0, 100) }),
     ...(lyrics && { lyrics }),

@@ -141,8 +141,8 @@ async function listenAgain(mix, instrument, patient) {
   return listenWith('guitar-splitter', mix, instrument, (using, left) => using === 'graphics card' || patient || left <= PATIENCE);
 }
 
-/** goOn(using, seconds left) is asked after each piece; if it says no, the splitter gives up (null). */
-async function listenWith(name, mix, instrument, goOn) {
+/** goOn(using, seconds left) is asked after each piece; if it says no, the splitter gives up (null). also: see findAlone(). */
+async function listenWith(name, mix, instrument, goOn, also = null) {
   try {
     sessions[name] ??= session(name);
     await sessions[name];
@@ -155,7 +155,7 @@ async function listenWith(name, mix, instrument, goOn) {
       if (!goOn(using, known ? left : 0)) return false;
       report(1, `Listening again for just the ${instrument}, using your ${using}${known ? ` (${timeLeft(left)})` : ''}`, p);
       return true;
-    }, name);
+    }, name, also);
   } catch (e) {
     console.warn(`${name} did not work, so another splitter has to do`, e); // no connection, or too little memory
     return null;
@@ -175,16 +175,17 @@ function splitting(name) {
 
 /**
  * The quick way on a processor: SCNet for the voice, the drums and the harmony, and the second splitter for the guitar or
- * the piano, without Demucs. Null if it does not work out. Gives { stem, harmony, sung }.
+ * the piano, without Demucs. Null if it does not work out. Gives { stem, harmony, sung, pianoShare }.
  */
 async function splitWithoutDemucs(mix, instrument) {
-  const drums = instrument === 'drums', groups = [{ names: ['vocals'], mono: true }, drums ? ['drums'] : { names: ['bass', 'other'], mono: true }];
+  const drums = instrument === 'drums', groups = [{ names: ['vocals'], mono: true }, drums ? ['drums'] : { names: ['bass', 'other'], mono: true }, ...(instrument === 'guitar' ? [{ names: ['other'], power: true }] : [])];
   try {
-    const [sung, other] = await splitBand(mix, groups, run, splitting('band-splitter'));
+    const [sung, other, power] = await splitBand(mix, groups, run, splitting('band-splitter'));
     await free('band-splitter');
     if (drums) return { stem: other, harmony: null, sung };
-    const stem = await listenWith('guitar-splitter', mix, instrument, () => true);
-    if (stem) return { stem, harmony: other, sung };
+    const keys = { name: 'piano', power: 0 }, guitar = instrument === 'guitar'; // see splitWithDemucs for what it is for
+    const stem = await listenWith('guitar-splitter', mix, instrument, () => true, guitar ? keys : null);
+    if (stem) return { stem, harmony: other, sung, pianoShare: guitar ? keys.power / (power || 1) : null };
     drop(sung[0], other[0]);
   } catch (e) {
     console.warn('SCNet did not work, so Demucs takes over', e);
@@ -198,17 +199,20 @@ async function splitWithDemucs(mix, instrument, patient) {
   const groups = [[instrument]];
   if (instrument !== 'drums') groups.push({ names: ['bass', 'other', 'guitar', 'piano'], mono: true });
   if (instrument === 'piano') groups.push({ names: ['other'], mono: true }, { names: ['guitar'], mono: true });
+  // how much of the song is piano; the splitter often takes a piano for a guitar, so the two count together
+  if (instrument === 'guitar') groups.push({ names: ['guitar', 'piano'], power: true }, { names: ['guitar', 'piano', 'other'], power: true });
   const split = await separate(mix, [...groups, { names: ['vocals'], mono: true }], run, splitting('splitter'), () => toProcessor('splitter'));
   await free('splitter');
   const sung = split.pop();
   let [stem, harmony = null] = split;
+  const pianoShare = instrument === 'guitar' ? split[2] / (split[3] || 1) : null;
   if (instrument === 'piano') {
     refillPiano(stem, split[2][0], split[3][0]);
     drop(split[2][0], split[3][0]);
   }
   const better = instrument === 'drums' || lean ? null : await listenAgain(mix, instrument, patient);
   if (better) { drop(...stem); stem = better; }
-  return { stem, harmony, sung, rushed: instrument !== 'drums' && !better && !patient };
+  return { stem, harmony, sung, pianoShare, rushed: instrument !== 'drums' && !better && !patient };
 }
 
 onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) => {
@@ -217,20 +221,20 @@ onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) =
   if (apple) gpuWorks = false;
   lean = small;
   try {
-    let rushed = false, stem = null, harmony = null, vocals = null, voice = null; // voice is for the lyrics, if someone asks for them later
+    let rushed = false, stem = null, harmony = null, vocals = null, pianoShare = null, voice = null; // voice is for the lyrics, if someone asks for them later
     step = full ? 1 : 2;
     if (lean) await saveModel(MODELS.beats.lean.weights, say);
     if (full) {
       // Demucs is the one that can use a graphics card; without one, SCNet is faster, and on a phone it leaves room for a better guitar or piano
       const quick = (instrument === 'drums' || patient) && (lean || !gpuWorks || !(await graphicsCard())) ? await splitWithoutDemucs(mix, instrument) : null;
       const split = quick ?? await splitWithDemucs(mix, instrument, patient);
-      ({ stem, harmony } = split);
+      ({ stem, harmony, pianoShare = null } = split);
       rushed = !!split.rushed;
       voice = toVoice(split.sung);
       if (instrument === 'guitar') [vocals] = split.sung; else drop(split.sung[0]); // the tune of a guitar arrangement
     }
-    const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
-    const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows }, run, report);
+    const windows = async () => new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer());
+    const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows, pianoShare, lean }, run, report);
     // the stem goes along so the page can play it on its own
     postMessage({ type: 'done', result: { ...result, rushed }, stem, voice }, [...(stem ?? []), ...(voice ? [voice] : [])].map((c) => c.buffer));
   } catch (e) {

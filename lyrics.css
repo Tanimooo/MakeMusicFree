@@ -6,17 +6,24 @@
 #ears { padding: 6px 8px; border: var(--rule); border-radius: 8px; background: var(--white); }
 #lyrics-info { flex: 1 1 14em; margin: 0; }
 #lyrics-bar { flex-basis: 100%; margin: 0; }
-#lyrics-lines { position: relative; max-height: 12.5rem; margin-top: 12px; padding: 10px 14px; overflow-y: auto; border: var(--rule); border-radius: 8px;
-  background: repeating-linear-gradient(transparent 0 38.5px, #cfdcf5 38.5px 40px) local 0 10px, var(--paper); }
-#lyrics-lines button { display: block; width: 100%; min-height: 40px; padding: 0 4px; border: 0; background: none; font: 700 1.15rem/40px var(--sans); text-align: left; cursor: pointer; }
-#lyrics-lines button:hover { text-decoration: underline; text-decoration-color: var(--cobalt); text-decoration-thickness: 2px; }
-#lyrics-lines button:focus-visible { outline-offset: -3px; }
+#lyrics-lines { position: relative; max-height: 13.5rem; margin-top: 12px; padding: 0 14px; overflow-y: auto; overscroll-behavior: contain; border: var(--rule); border-radius: 8px; background: var(--paper); }
+/* every line draws its own rule: Safari smears ruled paper drawn as one scrolling background. A line that wraps stays one block. */
+#lyrics-lines :is(button, textarea) { display: block; width: 100%; margin: 0; padding: 8px 4px; border: 0; border-bottom: 1.5px solid #cfdcf5; border-radius: 0; background: none; color: inherit; text-align: left; }
+#lyrics-lines > :last-child { border-bottom: 0; }
+#lyrics-lines button { font: 700 1.15rem/1.4 var(--sans); cursor: pointer; }
+@media (hover: hover) { #lyrics-lines button:hover { text-decoration: underline; text-decoration-color: var(--cobalt); text-decoration-thickness: 2px; } }
+#lyrics-lines :is(button, textarea):focus-visible { outline-offset: -3px; }
 #lyrics-lines button.now { color: var(--cobalt); }
-#lyrics span { padding: 3px 2px; border-radius: 4px; }
+#lyrics span { padding: 1px 2px; border-radius: 4px; }
 #lyrics span.now { background: var(--lime); color: var(--ink); }
-#lyrics-lines input { display: block; width: 100%; height: 40px; padding: 0 4px; border: 0; background: none; font-weight: 600; }
+#lyrics-lines textarea { overflow: hidden; resize: none; font: 600 0.95rem/1.4 var(--sans); }
 /* while it plays the score scrolls, so the line being sung stays at the bottom of the window */
 #singing { position: fixed; z-index: 15; left: calc(var(--rail) + 16px); right: 16px; bottom: 14px; width: fit-content; max-width: min(900px, calc(100vw - var(--rail) - 32px)); margin: 0 auto; padding: 8px 16px; border: var(--rule); border-radius: 8px; background: var(--white); box-shadow: var(--shadow); font: 700 1.15rem/1.6 var(--sans); }
 body:not(.playing) #singing, .editing #singing, .chords-view #singing { display: none; }
 .chords-view:not(.editing) #lyrics-lines { display: none; } /* the words are on the page itself there */
 @media print { #lyrics { display: none; } }
+@media (max-width: 700px) {
+  #ears-label { display: flex; align-items: center; gap: 10px; width: 100%; } #ears { flex: 1; min-width: 0; min-height: 40px; text-overflow: ellipsis; }
+  #lyrics-lines { max-height: min(22rem, 55vh); padding: 0 8px; } #lyrics-lines button { font-size: 1.05rem; }
+  #singing { padding: 6px 12px; font-size: 1.05rem; line-height: 1.45; }
+}

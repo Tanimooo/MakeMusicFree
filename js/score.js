@@ -9,12 +9,14 @@
 // strum is null, or the strokes a person set, and loud is how loud the recording is on each half beat of a bar; see strum.js.
 // groove, only in a guitar arrangement, is the share of bars where the song's own rhythm has a stroke on each half beat.
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
+// A guitar note can have x, how it leads into the next note on its string: 'h' (hammer-on or pull-off) or 's' (slide).
 // Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
 // sync has [start, end] in seconds of the recording for each beat (null for bars added by hand), and heard is the
 // recording's own tempo. pasted is true when the chords were pasted in, not heard. simplify is the Simplifier's position, 0 to 100.
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
 import { arrange, loudBars } from './arrange.js';
+import { fromPiano } from './keys.js';
 import { patterns, usualBar } from './rhythm.js';
 import { simplified } from './simplify.js';
 import { loudness, strokes } from './strum.js';
@@ -25,7 +27,8 @@ export const TUNINGS = {
   halfDown: { label: 'Half step down (Eb)', strings: [39, 44, 49, 54, 58, 63], shift: 1 },
   fullDown: { label: 'Whole step down (D)', strings: [38, 43, 48, 53, 57, 62], shift: 2 },
 };
-export const DRUMS = { 35: 'KickHit', 38: 'SnareHit', 47: 'MidTomHit', 42: 'HiHatClosed', 49: 'CrashHighHit' };
+// the last four are never detected, only written by hand
+export const DRUMS = { 35: 'KickHit', 38: 'SnareHit', 47: 'MidTomHit', 42: 'HiHatClosed', 49: 'CrashHighHit', 46: 'HiHatOpen', 51: 'RideMiddle', 48: 'HighTomHit', 43: 'VeryLowTomHit' };
 export const BEAT = 12; // ticks per beat: divisible by 4 (sixteenths) and 3 (triplets)
 export const pitchName = (p) => ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][p % 12] + (Math.floor(p / 12) - 1);
 const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -247,7 +250,7 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
 
   let voices, first, bars, groove = null;
   if (arranged) {
-    const song = guitarPart({ tune: result.tune, backing: tidyNotes(backing), level: result.level, hits: result.hits }, beatChords, { grid, key, tuning: tune, capo, strings, style: part });
+    const song = guitarPart({ tune: result.tune, backing: tidyNotes(backing), level: result.level, hits: result.hits, piano: result.piano }, beatChords, { grid, key, tuning: tune, capo, strings, style: part });
     if (!song) return null;
     ({ voices, first, bars, groove } = song);
   } else if (instrument === 'piano') voices = [notes.filter((n) => n.pitch >= 60), notes.filter((n) => n.pitch < 60)].map((v) => toEvents(v, grid));
@@ -308,8 +311,9 @@ export function guitarShare(result) {
 }
 /** Below this, what was heard is scraps that nobody could play. */
 export const SCRAPS = 0.4;
-/** What to write for guitar unless someone chooses: 'recorded' (what the guitar plays), 'tune' (tune and chords) or 'strum'. */
-export const usualPart = (result) => (result.instrument === 'guitar' && guitarShare(result) < 0.6 ? 'tune' : 'recorded');
+/** What to write for guitar unless someone chooses: 'recorded' (what the guitar plays), 'tune' (tune and chords),
+ * 'strum', or 'piano' (what the piano plays, moved to guitar), which is for songs that are mostly piano. */
+export const usualPart = (result) => (result.instrument === 'guitar' && guitarShare(result) < 0.6 ? (result.pianoShare >= 0.5 ? 'piano' : 'tune') : 'recorded');
 
 /** Evens out slips in the chords: a beat or two with none, a major chord that turns minor (or back) out of key, and one beat out of key. */
 function settle(chords, key) {
@@ -343,7 +347,8 @@ function guitarPart(heard, beatChords, { grid, key, tuning, capo, strings, style
   const from = (grid.phase + zero / BEAT) / grid.split, loud = loudBars(heard.level ?? [], bars, grid.perBar / grid.split, from);
   // a song written at double its count has two of our beats in each measured one, so there the usual pattern has to do
   const strokes = grid.split === 1 ? patterns(heard.hits, { bars, perBar: grid.perBar, from, loud, beatSeconds: grid.gap }) : null;
-  let events = arrange({ ...heard, loud, strokes }, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, bars, chords, tuning, capo, strings, scale, style });
+  const make = style === 'piano' ? (x, how) => fromPiano(heard.piano ?? heard.backing, { ...how, loud }) : arrange;
+  let events = make({ ...heard, loud, strokes }, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, bars, chords, tuning, capo, strings, scale, style });
   if (!events.length) return null;
   const skip = Math.floor(events[0].t / barTicks); // start where the music does
   events = events.map((e) => ({ ...e, t: e.t - skip * barTicks, end: e.end - skip * barTicks }));
@@ -361,6 +366,9 @@ const SURE = {
   drums: (n) => (n.amp - 0.1) / 0.6,
 };
 const sureOf = (instrument, n) => Math.round(Math.max(0, Math.min(1, SURE[instrument](n))) * 100) / 100;
+
+/** Whether someone wrote this sheet from a blank page: it has no recording to line up with. */
+export const handmade = (sheet) => !sheet.sync;
 
 export const stepAt = (sheet, t) => (sheet.triplets.includes(Math.floor(t / BEAT)) ? 4 : 3);
 
@@ -386,17 +394,30 @@ export function pieces(t, len, sheet) {
   return out;
 }
 
+/** The pieces of a silence, with a new one wherever a chord name has to go. */
+export function restPieces(t, len, sheet, chords) {
+  const cuts = [t, ...chords.filter((c) => c.name && c.t > t && c.t < t + len && (c.t % BEAT) % stepAt(sheet, c.t) === 0).map((c) => c.t), t + len];
+  return cuts.slice(1).flatMap((end, i) => pieces(cuts[i], end - cuts[i], sheet));
+}
+
+/** The note that note n of events[i] leads into, or null: the next one, on the same string, with no rest in between. */
+export function leadsTo(events, i, n) {
+  const next = events[i + 1];
+  if (!n.x || !next || events[i].t + events[i].d !== next.t) return null;
+  return next.n.find((o) => o.s === n.s && o.f !== n.f) ?? null;
+}
+
 function writeVoice(events, sheet, write, chords) {
   const barTicks = sheet.perBar * BEAT, stop = sheet.bars * barTicks;
   const lines = Array.from({ length: sheet.bars }, () => []);
   const pending = chords.filter((c) => c.name), strummed = events.some((e) => e.stroke);
   let at = 0;
-  const put = (t, len, ev) => pieces(t, len, sheet).forEach((p, i) => {
+  const put = (t, len, ev) => (ev ? pieces(t, len, sheet) : restPieces(t, len, sheet, chords)).forEach((p, i, all) => {
     let name = null;
     while (pending.length && pending[0].t <= p.t) name = pending.shift().name;
     const [value, fx = ''] = p.text.split(/ (?=\{)/);
     const extra = [fx.slice(1, -1), name ? `ch "${clean(name)}"` : '', ev?.stroke && !i ? `${ev.stroke.toLowerCase() === 'd' ? 'bd' : 'bu'} dy ${ev.stroke < 'a' ? 'ff' : 'p'}` : strummed && ev && !i ? 'dy mf' : ''].filter(Boolean).join(' ');
-    lines[Math.floor(p.t / barTicks)].push(`${ev ? write(ev, i > 0) : 'r'}.${value}${extra ? ` {${extra}}` : ''}`);
+    lines[Math.floor(p.t / barTicks)].push(`${ev ? write(ev, i > 0, i === all.length - 1) : 'r'}.${value}${extra ? ` {${extra}}` : ''}`);
   });
   for (const ev of events) {
     if (ev.t >= stop || !ev.n.length) continue;
@@ -464,7 +485,9 @@ export function writeSheet(sheet, view = 'full') {
       return `\\chord ${base > 1 ? `{firstfret ${base}} ` : ''}("${clean(name)}"${f ? ` ${[...f].reverse().map((v) => v ?? 'x').join(' ')}` : ''})`;
     });
     const [events] = shownVoices(sheet, view);
-    const write = (ev, tie) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}`));
+    // a slide picks the second note again, so that it is in the MIDI file too
+    const mark = (ev, n) => (n.x && leadsTo(events, events.indexOf(ev), n) ? { h: '{h}', s: '{ss}' }[n.x] : '');
+    const write = (ev, tie, last) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}${last ? mark(ev, n) : ''}`));
     return `${head}\\track "Guitar" \\staff {score tabs} \\tuning (${[...tune.strings].reverse().map(pitchName).join(' ')}) \\capo ${sheet.capo} \\instrument acousticguitarsteel\n${defs.join('\n')}\n${time}${writeVoice(events, sheet, write, chords)}`;
   }
   if (instrument === 'piano') {

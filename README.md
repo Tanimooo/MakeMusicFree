@@ -1,6 +1,6 @@
 # TrainTanmay Music
 
-Turns a song into guitar tab, piano sheet music or a drum chart, in your browser. Free, no account, and the song never leaves your computer.
+Turns a song into guitar tab, piano sheet music or a drum chart, in your browser. Or start from a blank page and write your own. Free, no account, and the song never leaves your computer.
 
 ## Run it on your own computer
 Any static web server works, for example `python -m http.server` in this folder, then open http://localhost:8000.
@@ -8,6 +8,7 @@ Any static web server works, for example `python -m http.server` in this folder,
 ## How it is laid out
 - `theme.css`: shared colours, fonts, keys (`.key`, `.key.primary`), `.frame`, `.sticker`, `.mono`. Use these on every screen
 - `index.html`, `style.css`, `js/home.js`: the page, its layout, and the cassette deck
+- `manifest.webmanifest`, `icons/`: the name and logo when someone installs the app; `tools/make_icons.cjs` draws every size. Nothing is kept for offline use, on purpose: old and new files must not mix
 - `js/steps.js`: the 4-stage progress display; the worker moves it by sending `step: 1` to `4` with its progress messages
 - `samples/`: an original riff made by `tools/make_sample.py`, and what the app heard in it
 - `js/app.js`: file choosing, progress, showing the score, undo, playback
@@ -19,9 +20,12 @@ Any static web server works, for example `python -m http.server` in this folder,
 - Splitters. With a graphics card: Demucs (`js/separate.js`), then Mega 53 for guitar or BS-RoFormer for piano (both `js/guitarsplit.js`). Without one: SCNet (`js/bandsplit.js`) for drums, SCNet and BS-RoFormer for "Take your time", else Demucs, plus BS-RoFormer if the song is short. When one fails or takes too long the next one takes over (`js/worker.js`)
 - `js/steady.js`: counts the whole song at one speed, because the beat model can change between double and half
 - `js/rhythm.js`: finds the song's own rhythm in the drums and the band, and turns it into strumming patterns
+- `js/keys.js`: moves what the piano and the band play onto guitar, for songs that are mostly piano
 - `js/arrange.js`: writes a playable guitar part from the chords and the tune, for songs with little or no guitar, or when someone picks it
 - `js/score.js`: `makeSheet()` turns detected notes into an editable sheet, `writeSheet()` turns a sheet into alphaTex for alphaTab
 - `js/editor.js`, `editor.css`: changes to a sheet, what each key does, finding notes on the drawn score, and the editing panel
+- `js/pads.js`: what people tap to write music: note lengths, the guitar neck, the piano keys and the drum pads
+- `js/blank.js`: a sheet that starts empty, and changing its key, beats, tuning and capo later. A sheet without `sync` counts as written by hand (`handmade()` in `js/score.js`): it grows when someone writes past the end, and has no mixer
 - `js/chords.js`: naming chords, and the guitar chord library (`chordShapes`). `detectChords()` combines the notes heard, the lowest note, the key, the chord network and the chords the song keeps coming back to
 - `js/chordnet.js`: runs that network (`models/chords.onnx`, made by `tools/chord_net.py`). The BTC network was tried too, alone and together with this one: no better on 25 songs. Nor was using the bass track for the lowest note
 - `js/chart.js`: reads chords someone pastes in (`readChart`) and finds where in the recording they go, in any key (`placeChart`). A sheet made that way has `pasted: true`
@@ -42,11 +46,11 @@ Any static web server works, for example `python -m http.server` in this folder,
 
 Also: `sync` ([start, end] in seconds of the recording for each beat, or null), `heard` (the recording's tempo), `simplify` (slider position), `recording` ({name, seconds} of the audio it came from), and `c` on detected notes (how sure, 0 to 1; a note without it was entered by a person and is never hidden).
 
-`part` (guitar) is `recorded` (what the guitar plays), `tune` (an arrangement: tune over the chords) or `strum` (chords to sing over). `groove` (arrangements only) is how often the song's own rhythm lands on each half beat of a bar. In an arrangement `c` is how much a note matters, so the Simplifier leaves the tune and the bass for last.
+`part` (guitar) is `recorded` (what the guitar plays), `tune` (an arrangement: tune over the chords), `strum` (chords to sing over) or `piano` (what the piano and the band play, moved onto guitar). `groove` (arrangements only) is how often the song's own rhythm lands on each half beat of a bar. In an arrangement `c` is how much a note matters, so the Simplifier leaves the tune and the bass for last.
 
 `lyrics` is `[{ words: [{ t, d, text }] }]`, one entry per sung line. Its ticks are not snapped to the grid and can be negative. It is missing until someone looks for lyrics, and `[]` when nothing was sung.
 
-`t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. Piano has two voices, right hand then left.
+`t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. A guitar note can have `x`: `h` leads into the next note on its string with a hammer-on or pull-off, `s` with a slide; `leadsTo()` says whether that note is there. Piano has two voices, right hand then left.
 
 ## Licences
 This app must stay free of charge: the drum model and the guitar splitter are non-commercial.

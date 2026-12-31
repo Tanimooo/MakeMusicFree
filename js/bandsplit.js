@@ -62,14 +62,16 @@ export function sound(names, spectra) {
 /** groups: as for separate() in js/separate.js, with the stems above. progress(share done) is asked after each piece. */
 export async function splitBand([L, R], groups, run, progress = () => {}) {
   const n = L.length, count = Math.max(1, Math.ceil((n - SEG) / STEP) + 1);
-  const out = groups.map((g) => Array.from({ length: g.mono ? 1 : 2 }, () => new Float32Array(n)));
+  const out = groups.map((g) => Array.from({ length: g.power ? 0 : g.mono ? 1 : 2 }, () => new Float32Array(n)));
+  const powers = groups.map(() => 0);
   for (let c = 0; c < count; c++) {
     const s = c * STEP, len = Math.min(SEG, n - s), x = new Float32Array(2 * SEG);
     x.set(L.subarray(s, s + len)); x.set(R.subarray(s, s + len), SEG);
     const spec = spectrum(x), { stems } = await run('band-splitter', { spec: [spec, [1, 4, BINS, FRAMES]] });
     groups.forEach((g, w) => {
       const part = sound(g.names ?? g, stems), sides = out[w].length;
-      for (let ch = 0; ch < 2; ch++) {
+      if (g.power) for (let i = 0; i < len; i++) powers[w] += (part[i] + part[SEG + i]) ** 2;
+      else for (let ch = 0; ch < 2; ch++) {
         const dst = out[w][ch % sides], o = ch * SEG;
         for (let i = 0; i < len; i++) {
           const fadeIn = c ? Math.min(1, (i + 0.5) / FADE) : 1, fadeOut = c < count - 1 ? Math.min(1, (SEG - i - 0.5) / FADE) : 1;
@@ -81,5 +83,5 @@ export async function splitBand([L, R], groups, run, progress = () => {}) {
     drop(x, spec, stems);
     await progress((c + 1) / count);
   }
-  return out;
+  return out.map((x, w) => (groups[w].power ? powers[w] : x));
 }

@@ -92,6 +92,8 @@ test('the chord network is read beat by beat, and settles what the notes leave o
   assert.equal(plainFits(fits[12]).indexOf(Math.max(...plainFits(fits[12]))), 7); // G
   const fifths = heard(struck([[0, 4, [36, 55, 60]], [4, 8, [43, 62, 67]]]), 8); // no thirds, so it could be major or minor
   assert.equal(detectChords(fifths, frameTime, beats, [0, 4, 8, 12, 16], fits)[4].name, 'Cm');
+  const broken = fits.map((f, b) => (b === 2 ? f.map(() => NaN) : f)); // one bad beat must not stop the rest
+  assert.equal(detectChords(fifths, frameTime, beats, [0, 4, 8, 12, 16], broken)[4].name, 'Cm');
 });
 
 test('a short chord is kept when it is clear, and one stray note does not change the chord', () => {

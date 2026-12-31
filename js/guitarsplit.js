@@ -71,13 +71,19 @@ export function loudest({ spec: [spec] }) {
 /**
  * name: 'guitar' or 'piano'. Gives [left, right], or null if goOn(share done), asked after each piece, says no.
  * run(model, feeds, wanted): runs a model for just the wanted outputs. model: which splitter to ask.
+ * also: { name, power }: another instrument, whose power together with this one is added up in it.
  */
-export async function findAlone([L, R], name, run, goOn = () => true, model = 'guitar-splitter') {
+export async function findAlone([L, R], name, run, goOn = () => true, model = 'guitar-splitter', also = null) {
   const n = L.length, out = [new Float32Array(n), new Float32Array(n)], count = Math.max(1, Math.ceil((n - SEG) / STEP) + 1);
   for (let c = 0; c < count; c++) {
     const s = c * STEP, len = Math.min(SEG, n - s), x = new Float32Array(2 * SEG);
     x.set(L.subarray(s, s + len)); x.set(R.subarray(s, s + len), SEG);
-    const spec = spectrum(x), mask = (await run(model, { spec: [spec, [FRAMES, BINS * 4]] }, [name]))[name], part = sound(spec, mask);
+    const spec = spectrum(x), masks = await run(model, { spec: [spec, [FRAMES, BINS * 4]] }, also ? [name, also.name] : [name]), mask = masks[name], part = sound(spec, mask);
+    if (also) {
+      const other = sound(spec, masks[also.name]);
+      for (let i = 0; i < len; i++) also.power += (part[i] + part[SEG + i] + other[i] + other[SEG + i]) ** 2;
+      drop(masks[also.name], other);
+    }
     for (let ch = 0; ch < 2; ch++) for (let i = 0; i < len; i++) {
       const fadeIn = c ? Math.min(1, (i + 0.5) / FADE) : 1, fadeOut = c < count - 1 ? Math.min(1, (SEG - i - 0.5) / FADE) : 1;
       out[ch][s + i] += part[ch * SEG + i] * fadeIn * fadeOut;

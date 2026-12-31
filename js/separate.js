@@ -78,11 +78,12 @@ function addsUp(x, { spectra, waves }) {
 }
 
 /**
+ * { names, power: true } gives only how strong those stems are together, as one number, which takes no memory.
  * groups: list of groups of stem names; each group comes back as one summed [left, right], or [middle] for { names, mono: true }.
  * fallBack(): called when the results make no sense; true if another way to run the model is ready.
  */
 export async function separate([L, R], groups, run, progress = () => {}, fallBack = () => false) {
-  const wanted = groups.map((g) => g.names ?? g), sides = groups.map((g) => (g.mono ? 1 : 2));
+  const wanted = groups.map((g) => g.names ?? g), sides = groups.map((g) => (g.power ? 0 : g.mono ? 1 : 2)), powers = groups.map(() => 0);
   const n = L.length;
   let mean = 0, sq = 0;
   for (let i = 0; i < n; i++) mean += (L[i] + R[i]) / 2;
@@ -103,7 +104,8 @@ export async function separate([L, R], groups, run, progress = () => {}, fallBac
     }
     wanted.forEach((names, w) => {
       const part = sound(names, heard.spectra, heard.waves), share = sides[w] / 2;
-      for (let ch = 0; ch < 2; ch++) {
+      if (groups[w].power) for (let i = 0; i < len; i++) powers[w] += ((part[i] + part[SEG + i]) * weight[i]) ** 2;
+      else for (let ch = 0; ch < 2; ch++) {
         const o = ch * SEG, dst = out[w][ch % sides[w]];
         for (let i = 0; i < len; i++) dst[s + i] += part[o + i] * weight[i] * share;
       }
@@ -118,5 +120,5 @@ export async function separate([L, R], groups, run, progress = () => {}, fallBac
     for (let c = Math.min(count - 1, Math.floor(i / STEP)); c >= 0 && i - c * STEP < SEG; c--) total += weight[i - c * STEP];
     for (let k = 0; k < all.length; k++) all[k][i] = (all[k][i] / total) * std;
   }
-  return out;
+  return out.map((x, w) => (groups[w].power ? powers[w] : x));
 }
