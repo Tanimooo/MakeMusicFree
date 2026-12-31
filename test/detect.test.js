@@ -5,6 +5,7 @@ import { detectChords } from '../js/chords.js';
 import { drumActivations } from '../js/drums.js';
 import { LABEL_TYPES, frameSeconds, netFits, plainFits } from '../js/chordnet.js';
 import { candidates, guitarNotes } from '../js/guitarnet.js';
+import { constantQ, tabActivations } from '../js/guitab.js';
 import { frameTime, tidyNotes } from '../js/pitch.js';
 import { refillPiano } from '../js/transcribe.js';
 
@@ -49,9 +50,22 @@ test('chords are named, with the bass on another note too', () => {
 });
 
 test('guitar notes come with how sure they are', () => {
-  const notes = guitarNotes(heard([[0.5, 1, [52]], [1, 1.5, [55]], [1.5, 2, [59]]], 3));
+  const played = heard([[0.5, 1, [52]], [1, 1.5, [55]], [1.5, 2, [59]]], 3), notes = guitarNotes(played, played);
   assert.deepEqual(tidyNotes(notes).map((n) => n.pitch), [52, 55, 59]);
   assert.ok(notes.every((n) => n.sure > 0 && n.sure <= 1));
+});
+
+test('the guitar model gets the right pitches at the right times', async () => {
+  // a plucked A2 after a second of silence: 110 Hz with overtones
+  const x = Float32Array.from({ length: 22050 * 3 }, (_, i) => (i < 22050 ? 0 : [1, 2, 3, 4].reduce((sum, h) => sum + Math.sin((2 * Math.PI * 110 * h * i) / 22050) / h, 0) * Math.exp(-(i - 22050) / 22050)));
+  const cq = constantQ(x), T = cq.length / 288, loudest = (t) => cq.subarray(t * 288, (t + 1) * 288).reduce((best, v, k, row) => (v > row[best] ? k : best), 0);
+  assert.equal(T, Math.floor(x.length / 256) + 1);
+  assert.equal(loudest(130), 51); // 17 semitones above E1, 3 steps each
+  assert.ok(cq.subarray(0, 20 * 288).every((v) => v < 0.3) && cq.every((v) => v >= 0 && v <= 1));
+  // a model that hears the open A string start at frame 86 of its first piece
+  const run = async () => { const tab = new Float32Array(432 * 126), onset = new Float32Array(432 * 6); onset[86 * 6 + 1] = 0.9; for (let t = 86; t < 160; t++) tab[(t * 6 + 1) * 21 + 1] = 1; return { tab, onset }; };
+  const act = await tabActivations(x, run);
+  assert.ok(Math.abs(act.onset[86 * 88 + 45 - 21] - 0.9) < 1e-6 && act.onset.filter((v) => v > 0).length === 1);
 });
 
 test('guitar that the splitter left in another track is still looked at', () => {

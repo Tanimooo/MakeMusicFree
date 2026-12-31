@@ -4,6 +4,7 @@ import { detectBeats, pairBars, usualCount } from './beats.js';
 import { pitchActivations, decodeNotes, frameTime, tidyNotes } from './pitch.js';
 import { usualPart } from './score.js';
 import { guitarNotes } from './guitarnet.js';
+import { tabActivations } from './guitab.js';
 import { detectChords } from './chords.js';
 import { chordLabels, netFits, plainFits } from './chordnet.js';
 import { drumActivations, drumNotes } from './drums.js';
@@ -61,19 +62,20 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
     if (rest && share < 0.2) { target = rest; arranged = true; }
   }
   const mix22 = halveRate(mono), duration = mono.length / 44100;
-  const listen = async (audio, step, text) => {
-    const half = audio === mono ? mix22 : halveRate(audio), heard = await pitchActivations(half, run, (p) => report(step, text, p));
+  const listen = async (audio, step, text, model = pitchActivations) => {
+    const half = audio === mono ? mix22 : halveRate(audio), heard = await model(half, run, (p) => report(step, text, p));
     if (half !== mix22) drop(half);
     return heard;
   };
 
-  let notes, forChords = null, guitar = null;
+  let notes, forChords = null, guitar = null, tab = null;
   if (instrument === 'drums') {
     notes = drumNotes(await drumActivations(target, run, (p) => report(2, 'Listening to the drums', p)));
   } else if (instrument === 'piano') {
     notes = await pianoNotes(target, await windows(), run, (p) => report(2, 'Listening to the piano', p));
   } else {
     guitar = await listen(target, 2, 'Listening to the guitar');
+    tab = await listen(target, 2, 'Listening again, for strings and frets', tabActivations);
     if (target === (rest ?? mono)) forChords = guitar; // no need to listen to the same thing twice
   }
 
@@ -84,7 +86,7 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   if (instrument !== 'drums') {
     // chords come from everything except voice and drums when we have it
     forChords ??= await listen(rest ?? mono, 3, 'Working out the key and chords');
-    if (guitar) notes = guitarNotes(guitar, rest ? forChords : guitar);
+    if (guitar) notes = guitarNotes(guitar, tab, rest ? forChords : guitar);
     // in a slow song chords change between beats too, so look twice in each beat
     const slow = beats.length > 1 && (beats.at(-1) - beats[0]) / (beats.length - 1) > 0.5;
     const half = beats.flatMap((b, i) => (i < beats.length - 1 ? [b, (b + beats[i + 1]) / 2] : [b]));

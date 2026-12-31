@@ -1,11 +1,12 @@
 // Tells real guitar notes from ringing strings, overtones and noise, with a small network trained on recordings with known notes.
 import * as saved from './guitarweights.js';
 import { decodeNotes } from './pitch.js';
+import { TAB_SEES, tabView } from './guitab.js';
 
 const KEYS = 88, LOW = 21;
 const AROUND = [-24, -19, -12, -7, -5, -4, -3, -1, 1, 3, 4, 5, 7, 12, 19, 24];
 const VIEW = 6 + 7 + 2 * AROUND.length + 9;
-export const SEES = 2 * VIEW + 3;
+export const SEES = 2 * VIEW + 3 + TAB_SEES;
 
 /** What the network looks at for a note that starts in frame n.from: the note itself, the notes around it, and the whole strum. */
 export function noteView({ note, onset, T }, n, strums, x, at) {
@@ -36,12 +37,12 @@ function look(act, notes, x, at) {
     last.set(n.pitch, n.from);
   });
 }
-/** All the network sees of each note: in the guitar alone, in all the instruments together, and where the note was found. */
-export function views(act, all, notes) {
+/** All the network sees of each note: in the guitar alone, in all the instruments together, where it was found, and what js/guitab.js heard. */
+export function views(act, all, tab, notes) {
   const x = new Float32Array(notes.length * SEES);
   look(act, notes, x, 0);
   look(all, notes, x, VIEW);
-  notes.forEach((n, i) => { x[i * SEES + 2 * VIEW + n.found] = 1; });
+  notes.forEach((n, i) => { x[i * SEES + 2 * VIEW + n.found] = 1; tabView(tab, n, x, i * SEES + 2 * VIEW + 3); });
   return x;
 }
 
@@ -54,8 +55,8 @@ function weights({ HIDDEN: H, SCALE, WEIGHTS }) {
   return { H, a: take(SEES * H), b: take(H), c: take(H), d: take(1)[0] };
 }
 /** Adds sure (0 to 1) to each note: how likely it was really played. */
-export function judge(act, all, notes) {
-  const { H, a, b, c, d } = (net ??= weights(saved)), x = views(act, all, notes), h = new Float64Array(H);
+export function judge(act, all, tab, notes) {
+  const { H, a, b, c, d } = (net ??= weights(saved)), x = views(act, all, tab, notes), h = new Float64Array(H);
   return notes.map((n, i) => {
     h.set(b);
     for (let f = 0; f < SEES; f++) { const v = x[i * SEES + f]; if (v) for (let j = 0; j < H; j++) h[j] += v * a[f * H + j]; }
@@ -91,5 +92,5 @@ export function candidates(act, all = act) {
   return list.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
 }
 
-/** The guitar notes in a recording, each with sure, 0 to 1. Even doubtful ones are here: tidyNotes() picks. */
-export const guitarNotes = (act, all = act) => judge(act, all, candidates(act, all)).filter((n) => n.sure > 0.2);
+/** tab: what js/guitab.js heard in the guitar alone. The guitar notes in a recording, each with sure, 0 to 1. Even doubtful ones are here: tidyNotes() picks. */
+export const guitarNotes = (act, tab, all = act) => judge(act, all, tab, candidates(act, all)).filter((n) => n.sure > 0.2);
