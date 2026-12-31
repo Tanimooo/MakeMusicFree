@@ -2,7 +2,7 @@
 #lyrics { padding: 12px 14px; margin-bottom: 16px; font-size: 0.92rem; }
 #lyrics .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 #lyrics h3 { font-size: 1.2rem; }
-#ears-label { font-weight: 600; }
+#ears-label { min-width: 0; max-width: 100%; font-weight: 600; }
 #ears { padding: 6px 8px; border: var(--rule); border-radius: 8px; background: var(--white); }
 #lyrics-info { flex: 1 1 14em; margin: 0; }
 #lyrics-bar { flex-basis: 100%; margin: 0; }

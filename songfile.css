@@ -10,7 +10,4 @@
 #saved-text { width: 100%; height: min(320px, 40dvh); padding: 12px; border: var(--rule); border-radius: 8px; background: var(--white); color: var(--ink); font: 0.85rem/1.5 var(--mono); resize: vertical; }
 #saved-text.over { background: var(--lime); }
 #saved-error { color: var(--bad); font-weight: 700; overflow-wrap: anywhere; }
-@media (max-width: 700px) {
-  .tools .row { position: relative; }
-  .drop-menu { position: static; } /* so the menus line up with the row and stay on the screen */
-}
+@media (max-width: 600px) { #saved-song { padding: 14px; } }

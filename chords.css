@@ -71,7 +71,7 @@ button.stroke { border-color: var(--ink); cursor: pointer; }
 
 @media (max-width: 900px) { .bars { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bar:nth-child(2n) { border-right: var(--rule); } }
 @media (max-width: 600px) {
-  .chord-name { font-size: 1.1rem; padding: 3px; } .stroke { min-width: 0; flex: 1 0 20%; } .chord-card { min-width: 92px; }
+  .bar { padding-inline: 6px 2px; } .chord-name { font-size: 1.05rem; padding: 3px 2px; } .stroke { min-width: 0; flex: 1 0 20%; } .chord-card { min-width: 92px; }
   #chord-book { padding: 14px; } .book-foot { margin: 0 -14px -14px !important; bottom: -14px; padding: 12px 14px; }
   .fretboard { grid-template-columns: 24px repeat(6, 38px); }
 }

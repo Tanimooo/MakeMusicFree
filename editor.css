@@ -22,8 +22,8 @@
 #result { overflow-anchor: none; } /* app.js holds the score still when the panel changes height */
 body:not(.editing) .hear { display: none; }
 @media (max-width: 700px) { /* on a phone the panel sits at the bottom, so the score stays visible */
-  #editor { position: fixed; z-index: 20; left: var(--rail, 0px); right: 0; bottom: 0; padding: 10px; background: var(--card); }
-  #editor .row { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  #editor { position: fixed; z-index: 20; left: var(--rail, 0px); right: 0; bottom: 0; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--card); }
+  #editor .row { flex-wrap: nowrap; padding-bottom: 4px; overflow-x: auto; white-space: nowrap; }
   #editor .row > * { flex: none; }
   #editor .neck { flex-wrap: nowrap; overflow-x: auto; }
   #editor .neck > * { flex: none; }
