@@ -17,6 +17,18 @@ export class LyricsView {
       const { line } = e.target.dataset, text = e.target.value;
       if (line === 'new') { if (text.trim()) this.change((s) => addLine(s, this.#tick, text)); } else this.change((s) => setLine(s, +line, text));
     });
+    $('lyrics-lines').addEventListener('input', () => this.#fit());
+    $('lyrics-lines').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('textarea')) { e.preventDefault(); e.target.blur(); } });
+    let width = 0;
+    new ResizeObserver(([{ contentRect: r }]) => { if (r.width !== width) { width = r.width; this.#fit(); } }).observe($('lyrics-lines'));
+  }
+
+  /** Boxes as tall as their text, so a long line wraps instead of being cut off. */
+  #fit() {
+    const boxes = [...$('lyrics-lines').querySelectorAll('textarea')];
+    for (const b of boxes) b.style.height = 'auto';
+    const tall = boxes.map((b) => b.scrollHeight + b.offsetHeight - b.clientHeight);
+    boxes.forEach((b, i) => { b.style.height = `${tall[i]}px`; });
   }
 
   attach(api) { api.playerPositionChanged.on((e) => { this.#tick = Math.round(e.currentTick / 80); this.#follow(); }); }
@@ -73,16 +85,17 @@ export class LyricsView {
         line.dataset.t = l.words[0].t;
         return line;
       }
-      const box = make('input', { value: lineText(l), maxLength: 300 });
+      const box = make('textarea', { value: lineText(l), maxLength: 300, rows: 1, enterKeyHint: 'done' });
       box.dataset.line = i;
       box.setAttribute('aria-label', `Lyrics, line ${i + 1}`);
       return box;
     }));
     if (editing) {
-      const box = make('input', { placeholder: 'Add a line where the playhead is', maxLength: 300 });
+      const box = make('textarea', { placeholder: 'Add a line where the playhead is', maxLength: 300, rows: 1, enterKeyHint: 'done' });
       box.dataset.line = 'new';
       box.setAttribute('aria-label', box.placeholder);
       $('lyrics-lines').append(box);
+      this.#fit();
     }
     this.#follow();
   }
