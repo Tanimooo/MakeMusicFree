@@ -150,7 +150,7 @@ export function arrange({ tune = [], backing = [], level = [], strokes = null, l
   const fill = beatSeconds >= 0.55 ? BEAT / 2 : BEAT; // how often the hand keeps the pulse going
   const chordAt = (t) => chords.find((c) => c.t <= t && t < c.end)?.chord ?? null;
   const shapes = new Map(), shapesOf = (chord) => {
-    const key = `${chord.root} ${chord.type}`;
+    const key = `${chord.root} ${chord.type} ${chord.bass ?? ''}`;
     if (!shapes.has(key)) shapes.set(key, chordShapes(chord, tuning, capo).filter((f) => Math.max(...f) <= 10).slice(0, 4));
     return shapes.get(key);
   };
@@ -173,7 +173,7 @@ export function arrange({ tune = [], backing = [], level = [], strokes = null, l
   const push = (t, pitch, parts, bass, more = {}) => {
     const chord = chordAt(t), list = chord ? shapesOf(chord) : [[null, null, null, null, null, null]];
     const options = list.flatMap((shape, i) => placings(pitch, shape, strings, chord ? parts : 0, bass).map((o) => ({ ...o, shape: i, cost: o.cost + i * 0.3 })));
-    if (options.length) columns.push({ t, options, chord: chord && `${chord.root}${chord.type}`, ...more });
+    if (options.length) columns.push({ t, options, chord: chord && `${chord.root}${chord.type}/${chord.bass ?? ''}`, ...more });
   };
   const PICK = [0, 2, 1, 3]; // which string of the shape comes next, counted from the bass up
   const starts = new Set(chords.filter((c) => c.chord).map((c) => c.t));
@@ -217,7 +217,7 @@ export function arrange({ tune = [], backing = [], level = [], strokes = null, l
       const notes = strong ? [pick(room[0], 0.8), ...(ring ? [] : room.slice(loud[bar] ? 1 : -2).filter((n) => n !== room[0]).map((n) => pick(n, 0.5)))]
         : loud[bar] && t % BEAT === 0 ? room.slice(-3).map((n) => pick(n, 0.4))
           : [pick(room[Math.min(room.length - 1, 1 + PICK[Math.floor((inBar % (barTicks / 2)) / fill) % 4])], 0.35)];
-      columns.push({ t, options: [{ notes, hand: handOf(held), cost: 0, shape: 0 }], chord: `${chord.root}${chord.type}` });
+      columns.push({ t, options: [{ notes, hand: handOf(held), cost: 0, shape: 0 }], chord: `${chord.root}${chord.type}/${chord.bass ?? ''}` });
     }
   }
   if (style === 'tune') choosePath(columns, beatSeconds);
