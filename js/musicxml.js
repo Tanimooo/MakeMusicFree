@@ -1,6 +1,6 @@
 // Writes a sheet as MusicXML, which MuseScore, Sibelius, Finale and Dorico can open.
 import { parseChord } from './chords.js';
-import { BEAT, TUNINGS, firstFret, pieces, shapeOf, shownVoices } from './score.js';
+import { BEAT, TUNINGS, firstFret, pieces, restPieces, shapeOf, shownVoices } from './score.js';
 
 const VALUE = { 48: ['whole'], 36: ['half', 1], 24: ['half'], 12: ['quarter'], 9: ['eighth', 1], 6: ['eighth'], 3: ['16th'], 8: ['quarter', 0, 1], 4: ['eighth', 0, 1] };
 const FIFTHS = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, Db: -5, Ab: -4, Eb: -3, Bb: -2, F: -1 };
@@ -9,7 +9,7 @@ const KIND = {
   9: 'dominant-ninth', m9: 'minor-ninth', maj9: 'major-ninth', add9: 'major', '7sus4': 'suspended-fourth', dim: 'diminished', dim7: 'diminished-seventh', m7b5: 'half-diminished', aug: 'augmented', 5: 'power',
 };
 const ADDED = { add9: 9, '7sus4': 7 }; // notes on top of what KIND says
-const KIT = { 35: ['Kick', 'F', 4], 38: ['Snare', 'C', 5], 47: ['Tom', 'D', 5], 42: ['Hi-hat', 'G', 5, 'x'], 49: ['Crash', 'A', 5, 'x'] };
+const KIT = { 35: ['Kick', 'F', 4], 38: ['Snare', 'C', 5], 47: ['Tom', 'D', 5], 42: ['Hi-hat', 'G', 5, 'x'], 49: ['Crash', 'A', 5, 'x'], 46: ['Open hi-hat', 'G', 5, 'circle-x'], 51: ['Ride', 'F', 5, 'x'], 48: ['High tom', 'E', 5], 43: ['Floor tom', 'A', 4] };
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function pitchXml(p, fifths) {
@@ -33,7 +33,7 @@ export function toMusicXml(sheet, view = 'full') {
     const chords = staff ? [] : sheet.chords.filter((c) => c.name);
     let at = 0;
     const put = (t, len, ev) => {
-      const list = pieces(t, len, sheet);
+      const list = ev ? pieces(t, len, sheet) : restPieces(t, len, sheet, chords);
       list.forEach((p, i) => {
         const out = measures[Math.floor(p.t / barTicks)][staff], [type, dot, triplet] = VALUE[p.take];
         while (chords.length && chords[0].t <= p.t) {

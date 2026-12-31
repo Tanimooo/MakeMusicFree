@@ -1,21 +1,22 @@
 // The lyrics strip above the score: finds the words on request, follows the playback, and takes corrections.
+import { handmade } from './score.js';
 import { loudness } from './listen.js';
 import { addLine, lineText, placeLyrics, setLine, sungAt } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
 
-/** getSheet(), getSong(): the sheet, and { voice, mix } or null. change(fn): edit the sheet with undo. seek(t): move the player. */
+/** at(): where a new line goes, or null for the playhead. getSheet(), getSong(): the sheet, and { voice, mix } or null. change(fn): edit the sheet with undo. seek(t): move the player. */
 export class LyricsView {
   #worker = null; #drawn = ''; #at = { line: -1, word: -1 }; #tick = 0; #failed = '';
 
-  constructor({ getSheet, getSong, change, seek }) {
-    Object.assign(this, { getSheet, getSong, change, seek });
+  constructor({ getSheet, getSong, change, seek, at }) {
+    Object.assign(this, { getSheet, getSong, change, seek, at });
     $('find-lyrics').addEventListener('click', () => (this.#worker ? this.stop() : this.#find()));
     $('lyrics-lines').addEventListener('click', (e) => { const t = e.target.closest('button')?.dataset.t; if (t !== undefined) this.seek(Math.max(0, +t)); });
     $('lyrics-lines').addEventListener('change', (e) => {
       const { line } = e.target.dataset, text = e.target.value;
-      if (line === 'new') { if (text.trim()) this.change((s) => addLine(s, this.#tick, text)); } else this.change((s) => setLine(s, +line, text));
+      if (line === 'new') { if (text.trim()) this.change((s) => addLine(s, this.at() ?? this.#tick, text)); } else this.change((s) => setLine(s, +line, text));
     });
     $('lyrics-lines').addEventListener('input', () => this.#fit());
     $('lyrics-lines').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('textarea')) { e.preventDefault(); e.target.blur(); } });
@@ -64,13 +65,14 @@ export class LyricsView {
   show() {
     if (!this.getSheet()) return;
     const { lyrics } = this.getSheet(), song = this.getSong(), busy = !!this.#worker, editing = document.body.classList.contains('editing');
-    $('lyrics').hidden = !song && !lyrics?.length;
+    const own = handmade(this.getSheet());
+    $('lyrics').hidden = !song && !lyrics?.length && !(own && editing);
     $('find-lyrics').hidden = $('ears-label').hidden = !song;
     $('ears-label').hidden ||= busy;
     $('find-lyrics').textContent = busy ? 'Cancel' : lyrics?.length ? 'Listen again' : 'Find the lyrics';
     $('lyrics-bar').hidden = !busy;
     if (!busy) {
-      $('lyrics-info').textContent = this.#failed || (!lyrics ? '' : !lyrics.length ? 'No singing heard in this one.'
+      $('lyrics-info').textContent = this.#failed || (!lyrics ? '' : !lyrics.length ? (own ? 'Got words? Pick the spot where a line starts, then type it here.' : 'No singing heard in this one.')
         : editing ? 'Fix a line by typing over it. Empty it to remove it.' : document.body.classList.contains('chords-view') ? 'The words are under the chords. Press Edit to fix them.' : 'Tap a line to jump there. Press Edit to fix the words.');
     }
     $('lyrics-lines').hidden = !lyrics?.length && !(editing && lyrics);
@@ -91,7 +93,7 @@ export class LyricsView {
       return box;
     }));
     if (editing) {
-      const box = make('textarea', { placeholder: 'Add a line where the playhead is', maxLength: 300, rows: 1, enterKeyHint: 'done' });
+      const box = make('textarea', { placeholder: 'Add a line at the spot you picked', maxLength: 300, rows: 1, enterKeyHint: 'done' });
       box.dataset.line = 'new';
       box.setAttribute('aria-label', box.placeholder);
       $('lyrics-lines').append(box);

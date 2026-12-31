@@ -1,5 +1,7 @@
-import { SCRAPS, guitarShare, makeSheet, usualPart, writeSheet, BEAT, TUNINGS } from './score.js';
-import { boxes, chordAt, hit, keyAction, pickLine, placeOf, showPanel, tickOf } from './editor.js';
+import { SCRAPS, guitarShare, handmade, makeSheet, usualPart, writeSheet, BEAT, TUNINGS } from './score.js';
+import { boxes, chordAt, eventAt, fitLength, hit, insertBar, keyAction, pickLine, setLength, showPanel, stepFrom, tickOf } from './editor.js';
+import { button, hasButton } from './pads.js';
+import { ALL_KEYS, blankSheet, setUp } from './blank.js';
 import { toMusicXml } from './musicxml.js';
 import { showStep } from './steps.js';
 import { Mixer } from './mixer.js';
@@ -21,9 +23,11 @@ let sheet = null, undo = [], redo = [], selected = null, edited = false;
 const mixer = new Mixer(() => sheet);
 let unsaved = false; // whether the sheet has something that is in no saved song file
 const words = new LyricsView({
+  at: () => (editing() ? selected?.t ?? null : null),
   getSheet: () => sheet, getSong: () => (result?.mix ? result : mixer.source), change: changeLyrics,
   seek: (t) => { if (api) api.tickPosition = Math.min(t, sheet.bars * sheet.perBar * BEAT - 1) * 80; },
 });
+let pen = BEAT, auto = false; // the length of the next note, and whether to move on after each one
 let playing = false, follow = false, typed = null, holding = false, stale = false;
 
 // Multi-core processing needs a service worker on GitHub Pages; the page reloads once to pick it up.
@@ -196,7 +200,7 @@ function open(next) {
   setEditing(false);
   $('result').hidden = false;
   document.querySelectorAll('[data-for]').forEach((el) => {
-    el.hidden = !el.dataset.for.split(' ').includes(sheet.instrument) || ('raw' in el.dataset && !result);
+    el.hidden = !el.dataset.for.split(' ').includes(sheet.instrument) || ('raw' in el.dataset && !result) || ('own' in el.dataset && !handmade(sheet));
   });
   $('note').textContent = about();
   draw();
@@ -222,7 +226,7 @@ function draw() {
   $('title').value = sheet.title;
   fitTitle();
   $('tempo').value = sheet.tempo;
-  $('facts').textContent = [`${sheet.bars} bars, ${sheet.perBar} beats in each`, sheet.key && `probably ${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`, chords.length && `chords: ${chords.join(', ')}`].filter(Boolean).join('. ').replace(/\. ([a-z])/g, (_, c) => `. ${c.toUpperCase()}`);
+  $('facts').textContent = [`${sheet.bars} bars, ${sheet.perBar} beats in each`, sheet.key && `${handmade(sheet) ? '' : 'probably '}${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`, chords.length && `chords: ${chords.join(', ')}`].filter(Boolean).join('. ').replace(/\. ([a-z])/g, (_, c) => `. ${c.toUpperCase()}`);
   // scraps of other instruments are not worth offering as a guitar part
   if (result && sheet.instrument === 'guitar') { const [real] = [...$('part').options].filter((o) => o.value === 'recorded'); real.hidden = real.disabled = guitarShare(result) < SCRAPS; }
   if (result && sheet.part) $('part').value = sheet.part;
@@ -354,15 +358,20 @@ function refreshPanel() {
     const p = document.createElement('p');
     p.textContent = `Tap a chord to swap it, or ${hasWords(sheet) && layout === 'words' ? 'a plus' : 'a slash'} to add one.${sheet.instrument === 'guitar' ? ' Tap the strokes to change the strum.' : ''}`;
     $('editor').replaceChildren(p);
+    if (handmade(sheet)) $('editor').append(button('Add 4 bars', () => change((s) => { for (let i = 0; i < 4; i++) insertBar(s, s.bars); })));
     return;
   }
   if (holding) { stale = true; return; }
   const keep = document.activeElement?.dataset?.keep, was = $('paper').getBoundingClientRect().top;
   if (selected) {
     const list = beatsOf(selected.voice), before = list[indexOf(list, selected.t) - 1];
-    selected.from = before ? tickOf(sheet, before) : -1;
+    const start = list.length ? tickOf(sheet, list[indexOf(list, selected.t)]) : 0;
+    selected.from = start < selected.t && !eventAt(shown(), selected.voice, selected.t) ? start : before ? tickOf(sheet, before) : -1;
   }
-  showPanel($('editor'), shown(), selected, { change: changeNotes, move, pick: (line) => select({ ...selected, line }), pickChord, write: (s, t, name, from) => useChord(s, t, { name, from, frets: savedShape(s, name) }) });
+  showPanel($('editor'), shown(), selected, {
+    change(fn, line, moveOn) { changeNotes(fn, line); if (moveOn && auto) move(1); },
+    move, pick: (line) => select({ ...selected, line }), length: setPen, auto, setAuto(on) { auto = on; refreshPanel(); },
+    hand: (voice) => select({ voice, t: selected.t, line: pickLine(shown(), { voice, t: selected.t }) }), pickChord, write: (s, t, name, from) => useChord(s, t, { name, from, frets: savedShape(s, name) }) });
   if (keep) $('editor').querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
   // a taller or shorter panel would push the score away from under the mouse
   scrollBy({ top: $('paper').getBoundingClientRect().top - was, behavior: 'instant' });
@@ -384,7 +393,18 @@ function hear() {
 
 function select(next) {
   selected = next; typed = null; follow = true;
+  const ev = next && eventAt(shown(), next.voice, next.t);
+  if (ev && hasButton(ev.d)) pen = ev.d; // carry on in the length of the note someone picked
+  if (next) selected.pen = pen;
   refreshPanel(); mark(); hear();
+}
+
+/** Another length for the selected note, and for the next ones. */
+function setPen(d) {
+  pen = selected.pen = d;
+  const { voice, t } = selected;
+  if (eventAt(shown(), voice, t)) changeNotes((s) => { const ev = eventAt(s, voice, t); setLength(ev, fitLength(s, voice, ev.t, d)); });
+  else { refreshPanel(); mark(); }
 }
 
 /** What the Simplifier leaves on the page. Edits work from this, never from notes nobody can see. */
@@ -405,7 +425,7 @@ function change(fn, line, again = false, prepare = () => {}) {
   if (selected) {
     if (typeof t === 'number') selected.t = t;
     selected.line = pickLine(shown(), selected, line === undefined ? selected.line : line);
-    selected.rest = BEAT;
+    selected.pen = pen;
   }
   $('note').textContent = '';
   draw(); hear();
@@ -437,17 +457,19 @@ $('undo').addEventListener('click', () => step(undo, redo));
 $('redo').addEventListener('click', () => step(redo, undo));
 
 function move(dir) {
-  const list = beatsOf(selected.voice), next = list[indexOf(list, selected.t) + dir];
-  if (!next) return;
-  const place = placeOf(sheet, next);
-  select({ ...place, line: pickLine(shown(), place, selected.line) });
+  const { voice, line } = selected, t = stepFrom(shown(), voice, selected.t, dir, pen);
+  if (t !== null) select({ voice, t, line: pickLine(shown(), { voice, t }, line) });
+  else if (dir > 0 && handmade(sheet)) { // writing past the end adds a bar
+    follow = true;
+    change((s) => { insertBar(s, s.bars); return (s.bars - 1) * s.perBar * BEAT; });
+  }
 }
 
 // The place is looked up on the way down, because letting go of a text box can redraw the score before the click arrives.
 let pressed = null;
 $('score').addEventListener('pointerdown', (e) => {
   const at = $('score').getBoundingClientRect();
-  pressed = editing() && api.boundsLookup ? hit(shown(), api.boundsLookup, e.clientX - at.left, e.clientY - at.top) : null;
+  pressed = editing() && api.boundsLookup ? hit(shown(), api.boundsLookup, e.clientX - at.left, e.clientY - at.top, pen) : null;
 }, true);
 $('score').addEventListener('click', () => { if (pressed) select(pressed); pressed = null; });
 
@@ -560,6 +582,7 @@ for (const track of document.querySelectorAll('[data-track]')) track.addEventLis
 });
 
 function showMixer() {
+  $('mixer').hidden = handmade(sheet); // nothing to mix, and nothing to be unsure about
   const heard = mixer.sounding, can = mixer.available;
   for (const track of document.querySelectorAll('[data-track]')) {
     const k = track.dataset.track;
@@ -720,6 +743,44 @@ addSong.addEventListener('change', async () => {
     const audio = await readAudio(file);
     if (!mixer.available.original) addRecording(audio); // unless another song was opened meanwhile
   } catch (e) { $('note').textContent = e.message; }
+});
+
+// ------------------------------------------------------------------ writing from a blank page
+
+const page = $('blank-page'), field = page.querySelector('form').elements;
+for (const { name } of ALL_KEYS) field.key.add(new Option(name, name));
+for (const [key, t] of Object.entries(TUNINGS)) field.tuning.add(new Option(t.label, key));
+for (let c = 0; c <= 12; c++) field.capo.add(new Option(c ? `Fret ${c}` : 'None', c));
+let changing = false; // whether the window is about the open page, not a new one
+
+function pageWindow(on) {
+  changing = on;
+  const { instrument, title, tempo, perBar, key, tuning, capo } = on ? sheet : { instrument: new FormData($('form')).get('instrument'), title: '', tempo: 100, perBar: 4, key: ALL_KEYS[0], tuning: 'standard', capo: 0 };
+  Object.entries({ play: instrument, title, tempo, perBar, key: key?.name ?? ALL_KEYS[0].name, tuning, capo }).forEach(([k, v]) => { field[k].value = v; });
+  $('blank-title').textContent = on ? 'Page setup' : 'Start a blank page';
+  $('blank-go').textContent = on ? 'Change it' : 'Start writing';
+  $('blank-instrument').hidden = on;
+  $('blank-keeps').hidden = !on;
+  $('blank-warning').hidden = on || !(sheet && unsaved);
+  $('blank-warning').textContent = `${sheet?.title || 'The song you have open'} isn't saved yet, and this will replace it. Save it first if you want to keep it.`;
+  page.showModal();
+}
+$('blank').addEventListener('click', () => pageWindow(false));
+$('menu').querySelector('[href="#blank"]').addEventListener('click', (e) => { e.preventDefault(); if (!worker) pageWindow(false); });
+$('page-setup').addEventListener('click', () => pageWindow(true));
+page.addEventListener('keydown', (e) => e.stopPropagation()); // keep the score's own keys out of it
+page.querySelector('form').addEventListener('submit', (e) => {
+  if (e.submitter?.value === 'close') return;
+  const { play, ...settings } = Object.fromEntries(new FormData(e.target));
+  if (changing) { change((s) => setUp(s, settings)); return; }
+  showError();
+  api?.stop();
+  result = null; pen = BEAT; auto = false;
+  open(blankSheet(play, settings));
+  unsaved = false; // nothing on it yet
+  setEditing(true);
+  select({ voice: 0, t: 0, line: pickLine(sheet, { voice: 0, t: 0 }) });
+  $('note').textContent = `${{ guitar: 'Tap the neck to put a note down', piano: 'Tap the keys to put a note down', drums: 'Tap the pads to put a hit down' }[play]}, then hit Next. New bars turn up when you reach the end.`;
 });
 
 // ------------------------------------------------------------------ picking up where you left off

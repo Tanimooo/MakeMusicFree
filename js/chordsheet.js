@@ -1,7 +1,7 @@
 // The chords-only page: how to strum, the shapes you need, and the chords bar by bar or over the words.
 // chart() works out what goes where; showChart() puts it on the page and chartPages() on paper.
 import { chordSteps, parseChord } from './chords.js';
-import { BEAT, firstFret, shapeOf } from './score.js';
+import { BEAT, firstFret, handmade, shapeOf } from './score.js';
 import { strumOf } from './strum.js';
 
 const PITCHES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -131,7 +131,7 @@ export function showChart(el, sheet, { layout, editing, on }) {
   }
   if (names.length) el.append(make('section', {}, make('h3', { textContent: guitar ? `Shapes${sheet.capo ? `, capo on fret ${sheet.capo}` : ''}` : 'Notes' }),
     make('div', { className: 'cards' }, ...names.map((n) => chordCard(n, guitar ? shapeOf(sheet, n) : null, () => on.shape(n))))));
-  else el.append(make('p', { textContent: "We didn't catch any chords in this one. Hit Edit and tap a slash to write some in." }));
+  else el.append(make('p', { textContent: `${handmade(sheet) ? 'No chords yet.' : "We didn't catch any chords in this one."} ${editing ? 'Tap' : 'Hit Edit and tap'} a slash to write some in.` }));
 
   const chordButton = (t, name, className = '') => {
     const b = make('button', { type: 'button', className: `chord-name ${className}`, textContent: name ?? 'N.C.', onclick: () => on.chord(t, name) });
@@ -218,7 +218,7 @@ export async function chartPages(sheet, layout) {
   };
   newPage();
   if (sheet.title) para(sheet.title, 'title', 104);
-  para([`${sheet.tempo} BPM`, `${sheet.perBar}/4`, sheet.key && `probably ${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`].filter(Boolean).join('   '), 'small', 70);
+  para([`${sheet.tempo} BPM`, `${sheet.perBar}/4`, sheet.key && `${handmade(sheet) ? '' : 'probably '}${sheet.key.name}`, sheet.capo && `capo on fret ${sheet.capo}`].filter(Boolean).join('   '), 'small', 70);
   y += 60;
   const names = used(sheet);
   if (guitar && names.length) {

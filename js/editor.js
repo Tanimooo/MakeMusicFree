@@ -1,6 +1,8 @@
 // Editing: pure functions that change a sheet, and the panel that calls them.
-import { BEAT, TUNINGS, pitchName, stepAt } from './score.js';
+import { chordSteps, parseChord } from './chords.js';
+import { BEAT, shapeOf, stepAt } from './score.js';
 import { closeGap, openGap } from './lyrics.js';
+import { button, drumPads, hasButton, keyboard, lengthRow, make, neck, slide } from './pads.js';
 
 // ------------------------------------------------------------------ changes to a sheet
 
@@ -30,6 +32,33 @@ export function lengthChoices(sheet, voice, ev) {
   const room = nextStart(sheet, voice, ev.t) - ev.t;
   const all = stepAt(sheet, ev.t) === 4 ? [4, 8, 12, 24, 36, 48] : [3, 6, 9, 12, 18, 24, 36, 48];
   return [...new Set([...all.filter((d) => d <= room && snap(sheet, ev.t + d) === ev.t + d), ev.d])].sort((a, b) => a - b);
+}
+
+/**
+ * The length a note at t can really have when someone asks for `want`: up to the next note, and on the grid. A beat
+ * changes between straight and triplets when that is what the length needs and nothing else in the beat is in the way.
+ */
+export function fitLength(sheet, voice, t, want) {
+  const beat = Math.floor(t / BEAT), threes = want === 4 || want === 8, was = sheet.triplets.includes(beat);
+  if (threes !== was && want % BEAT) {
+    const own = eventAt(sheet, voice, t), size = threes ? 4 : 3;
+    const edges = [t, ...sheet.voices.flat().filter((e) => e !== own).flatMap((e) => [e.t, e.t + e.d]), ...sheet.chords.map((c) => c.t)];
+    if (edges.every((x) => Math.floor(x / BEAT) !== beat || (x % BEAT) % size === 0)) sheet.triplets = threes ? [...sheet.triplets, beat] : sheet.triplets.filter((b) => b !== beat);
+  }
+  const next = nextStart(sheet, voice, t), end = snap(sheet, Math.min(next, t + want));
+  return Math.min(next, end > t ? end : t + stepAt(sheet, t)) - t;
+}
+
+/** Where the next (dir 1) or previous (-1) place is: note by note, and through silence in steps of `pen`. Null past either end. */
+export function stepFrom(sheet, voice, t, dir, pen) {
+  const ev = eventAt(sheet, voice, t), stop = sheet.bars * sheet.perBar * BEAT;
+  if (dir > 0) {
+    const end = snap(sheet, Math.min(t + pen, stop)), to = ev ? ev.t + ev.d : Math.min(nextStart(sheet, voice, t), end > t ? end : t + stepAt(sheet, t));
+    return to < stop ? to : null;
+  }
+  const from = ev?.t ?? t, prev = sheet.voices[voice].findLast((e) => e.t < from);
+  if (from <= 0) return null;
+  return prev && prev.t + prev.d >= from ? prev.t : Math.max(prev ? prev.t + prev.d : 0, snap(sheet, Math.max(0, from - pen)));
 }
 
 /** Move one grid step earlier (-1) or later (+1). Returns the new start, or null if there is no room. */
@@ -82,6 +111,24 @@ export function insertBar(sheet, bar) {
   sheet.bars++;
 }
 
+/** Write a bar once more: into the next bar when that is empty, otherwise into a new one after it. */
+export function repeatBar(sheet, bar) {
+  const len = sheet.perBar * BEAT, from = bar * len, to = from + len, inside = (x) => x.t >= from && x.t < to;
+  const free = bar + 1 < sheet.bars && !sheet.voices.flat().some((e) => e.t < to + len && e.t + e.d > to) && !sheet.chords.some((c) => c.t >= to && c.t < to + len);
+  if (!free) insertBar(sheet, bar + 1);
+  sheet.voices = sheet.voices.map((list) => [...list, ...list.filter(inside).map((e) => ({ ...structuredClone(e), t: e.t + len, d: Math.min(e.d, to - e.t) }))].sort((a, b) => a.t - b.t));
+  sheet.chords = [...sheet.chords, ...sheet.chords.filter(inside).map((c) => ({ ...c, t: c.t + len }))].sort((a, b) => a.t - b.t);
+  const first = bar * sheet.perBar, beats = sheet.triplets.filter((b) => b >= first && b < first + sheet.perBar).map((b) => b + sheet.perBar);
+  sheet.triplets = [...sheet.triplets.filter((b) => b < first + sheet.perBar || b >= first + 2 * sheet.perBar), ...beats];
+}
+
+/** The notes of a chord name, to write into a sheet. Null when nobody knows them. */
+export function chordNotes(sheet, name) {
+  if (sheet.instrument === 'guitar') return shapeOf(sheet, name)?.map((f, s) => ({ s, f })).filter((n) => n.f !== null) ?? null;
+  const c = parseChord(name);
+  return c && chordSteps(c.type).map((s) => ({ p: 60 + ((c.root + s) % 12) })).sort((a, b) => a.p - b.p);
+}
+
 export function deleteBar(sheet, bar) {
   if (sheet.bars < 2) return;
   const len = sheet.perBar * BEAT, from = bar * len, to = from + len;
@@ -112,11 +159,16 @@ export function parsePitch(text) {
 export const lineOf = (sheet, n) => (sheet.instrument === 'guitar' ? n.s : n.p);
 const inOrder = (list) => list.sort((a, b) => (a.s ?? a.p) - (b.s ?? b.p));
 const notesAt = (sheet, sel) => eventAt(sheet, sel.voice, sel.t)?.n ?? [];
+/** Write these notes at the selected place. On a rest they get the length someone picked (sel.pen). */
+export function putNotes(sheet, sel, notes) {
+  const ev = eventAt(sheet, sel.voice, sel.t), fresh = !ev && notes.length;
+  setNotes(sheet, sel.voice, ev?.t ?? sel.t, notes, fresh ? fitLength(sheet, sel.voice, sel.t, sel.pen ?? Math.min(sel.rest, BEAT)) : BEAT);
+}
 /** Put `notes` in place of the one on `line` (null for none), at the selected place. */
 function swap(sheet, sel, line, notes) {
   const lines = notes.map((n) => lineOf(sheet, n));
   const rest = notesAt(sheet, sel).filter((n) => lineOf(sheet, n) !== line && !lines.includes(lineOf(sheet, n)));
-  setNotes(sheet, sel.voice, eventAt(sheet, sel.voice, sel.t)?.t ?? sel.t, inOrder([...rest, ...notes]), Math.min(sel.rest, BEAT));
+  putNotes(sheet, sel, inOrder([...rest, ...notes]));
 }
 
 /** The line to select when the place changes: the same one if it makes sense there. */
@@ -169,7 +221,7 @@ export function keyAction(sheet, sel, { key, shift = false, typed = null }) {
     }
     return p === null || p < 21 || p > 108 || (p !== from && notes.some((n) => n.p === p)) ? null : { line: p, edit: (s) => swap(s, sel, from, [{ p }]) };
   }
-  const p = +Object.keys(KIT)[+key - 1];
+  const p = KIT[+key - 1]?.[0];
   return p ? { line: p, edit: (s) => swap(s, sel, p, notes.some((n) => n.p === p) ? [] : [{ p }]) } : null;
 }
 
@@ -184,7 +236,7 @@ const away = (v, from, size) => Math.max(from - v, v - from - size, 0);
 const nearest = (list, distance) => list.reduce((best, x) => { const d = distance(x); return !best || d < best.d ? { x, d } : best; }, null)?.x;
 
 /** The place and line under a point of the drawn score, or null. */
-export function hit(sheet, lookup, x, y) {
+export function hit(sheet, lookup, x, y, pen = BEAT) {
   const system = nearest(lookup.staffSystems, (s) => away(y, s.visualBounds.y, s.visualBounds.h));
   const column = system && nearest(system.bars, (b) => away(x, b.visualBounds.x, b.visualBounds.w));
   const bar = column && nearest(column.bars, (b) => away(y, b.visualBounds.y, b.visualBounds.h));
@@ -198,122 +250,99 @@ export function hit(sheet, lookup, x, y) {
     const n = nearest(drawn.notes ?? [], ({ noteHeadBounds: b }) => away(y, b.y, b.h));
     if (n) line = lineOfDrawn(sheet, n.note);
   }
+  // a rest can hold several places to write in, so go by how far along it the point is
+  if (drawn.beat.isRest && !eventAt(sheet, sel.voice, sel.t)) {
+    const { left, right } = span(drawn), part = Math.max(0, Math.min(0.999, (x - left) / (right - left)));
+    sel.t = snap(sheet, sel.t + Math.floor((part * sel.rest) / pen) * pen);
+  }
   return { ...sel, line: pickLine(sheet, sel, line) };
 }
+/** From where to where a drawn beat reaches, up to the next one. */
+const span = (b) => ({ left: b.realBounds.x, right: b.realBounds.x + b.realBounds.w });
 
 /** Where to draw the highlight: { place, note } boxes {x, y, w, h}; note is null when no single line is selected. */
 export function boxes(sheet, sel, all) {
-  const x = Math.min(...all.map((b) => b.visualBounds.x)), right = Math.max(...all.map((b) => b.visualBounds.x + b.visualBounds.w));
+  let x = Math.min(...all.map((b) => b.visualBounds.x)), right = Math.max(...all.map((b) => b.visualBounds.x + b.visualBounds.w));
+  const first = all[0].beat, start = tickOf(sheet, first), long = Math.round(first.playbackDuration / 80), rest = first.isRest && (sel.t > start || (sel.pen ?? long) < long);
+  if (rest) { // only the part of the rest that would be written in
+    const { left, right: end } = span(all[0]), at = (t) => left + (Math.min(long, t - start) / long) * (end - left);
+    x = at(sel.t); right = at(sel.t + (sel.pen ?? BEAT));
+  }
   const heads = all.flatMap((b) => b.notes ?? []), tops = [...all.map((b) => b.barBounds.visualBounds), ...heads.map((n) => n.noteHeadBounds)];
   const y = Math.min(...tops.map((b) => b.y)), bottom = Math.max(...tops.map((b) => b.y + b.h));
   const tab = all.find((b) => b.barBounds.staffId === 'tab');
   let note = null;
   if (tab && sel.line !== null) {
     const h = tab.barBounds.lineSpacing;
-    note = { x: tab.visualBounds.x, w: tab.visualBounds.w, y: tab.barBounds.getLineY(5 - sel.line) - h / 2, h };
+    note = { x: rest ? x : tab.visualBounds.x, w: rest ? right - x : tab.visualBounds.w, y: tab.barBounds.getLineY(5 - sel.line) - h / 2, h };
   } else note = heads.find((n) => lineOfDrawn(sheet, n.note) === sel.line)?.noteHeadBounds ?? null;
   return { place: { x, y, w: right - x, h: bottom - y }, note };
 }
 
 // ------------------------------------------------------------------ the panel
 
-const LENGTHS = { 3: 'Sixteenth', 4: 'Triplet eighth', 6: 'Eighth', 8: 'Triplet quarter', 9: 'Dotted eighth', 12: 'Quarter', 18: 'Dotted quarter', 24: 'Half', 36: 'Dotted half', 48: 'Whole' };
-const KIT = { 35: 'Kick', 38: 'Snare', 42: 'Hi-hat', 47: 'Tom', 49: 'Crash' };
-
-function make(tag, props = {}, ...kids) {
-  const el = Object.assign(document.createElement(tag), props);
-  el.append(...kids);
-  return el;
-}
+/** The drums someone can write, in the order of the number keys. */
+export const KIT = [[35, 'Kick'], [38, 'Snare'], [42, 'Hi-hat'], [47, 'Tom'], [49, 'Crash'], [46, 'Open hat'], [51, 'Ride'], [48, 'High tom'], [43, 'Floor tom']];
 
 const HELP = {
-  guitar: 'Type a fret number. ↑ ↓ change string, ← → move along, + − raise or lower the fret, [ ] shorten or lengthen, Delete removes the note.',
-  piano: '↑ ↓ move the note (with Shift, a whole octave). A to G swap it for that note (with Shift, add one). ← → move along, [ ] shorten or lengthen, Delete removes the note.',
-  drums: '1 to 5 switch each drum on or off. ← → move along, Delete removes the selected drum.',
+  guitar: 'Tap the neck, or type a fret number. ↑ ↓ change string, ← → move along, + − raise or lower the fret, [ ] shorten or lengthen, Delete removes the note.',
+  piano: 'Tap the keys to add or remove notes. Or type A to G to swap the note (with Shift, add one), ↑ ↓ to move it (with Shift, a whole octave), ← → to move along, [ ] to shorten or lengthen, Delete to remove it.',
+  drums: 'Tap the pads, or use 1 to 9. ← → move along, Delete removes the selected drum.',
 };
+const slid = {}; // how far each pad was slid sideways, so drawing the panel again doesn't move it
 
 /**
- * Fills the panel for the selected place. sel: {voice, t, rest, line, from} or null.
+ * Fills the panel for the selected place. sel: {voice, t, pen, line, from} or null. pen: the length for new notes.
  * pickChord(t, from) opens the chord library, write(s, t, name, from) writes a typed chord name.
- * change(fn, line): runs fn on the sheet, records undo and redraws. fn may return a new t to select.
- * move(dir) selects the next place, pick(line) another line of this one.
+ * change(fn, line, moveOn): runs fn on the sheet, records undo and redraws. fn may return a new t to select. moveOn: a note went into a rest.
+ * move(dir) selects the next place, pick(line) another line of this one, length(d) sets the length, hand(voice) the other hand.
+ * auto: whether to move on after each note, setAuto(on) switches it.
  */
-export function showPanel(panel, sheet, sel, { change, move, pick, pickChord, write = setChord }) {
+export function showPanel(panel, sheet, sel, { change, move, pick, length, hand, auto, setAuto, pickChord, write = setChord }) {
+  const old = panel.querySelector('.pad');
+  if (old) slid[old.dataset.kind] = old.scrollLeft;
+  const far = panel.querySelector('.more')?.scrollLeft ?? 0;
   panel.replaceChildren();
   if (!sel) {
-    panel.append(make('p', { textContent: 'Click any note or rest to change it.' }));
+    panel.append(make('p', { textContent: 'Tap any note or rest to write there.' }));
     return;
   }
-  const { voice, t } = sel, ev = eventAt(sheet, voice, t), notes = ev?.n ?? [], bar = Math.floor(t / (sheet.perBar * BEAT));
-  const button = (text, onclick, disabled = false, keep = text) => {
-    const b = make('button', { type: 'button', textContent: text, onclick, disabled });
-    b.dataset.keep = keep;
-    return b;
-  };
-  const what = make('div', { className: 'neck' });
+  const { voice, t, line } = sel, ev = eventAt(sheet, voice, t), notes = ev?.n ?? [], bar = Math.floor(t / (sheet.perBar * BEAT)), { instrument } = sheet;
 
-  if (sheet.instrument === 'guitar') {
-    const open = TUNINGS[sheet.tuning].strings;
-    for (let s = 5; s >= 0; s--) {
-      const box = make('input', { type: 'number', min: 0, max: 24, value: notes.find((n) => n.s === s)?.f ?? '' });
-      box.dataset.keep = `s${s}`;
-      box.setAttribute('aria-label', `Fret on the ${pitchName(open[s])} string`);
-      box.onchange = () => {
-        const f = box.value === '' ? null : Math.max(0, Math.min(24, Math.round(+box.value)));
-        change((now) => swap(now, sel, s, f === null ? [] : [{ s, f }]), s);
-      };
-      what.append(make('label', { className: s === sel.line ? 'on' : '' }, pitchName(open[s]).replace(/\d/, ''), box));
+  const steps = make('div', { className: 'steps' },
+    button('← Back', () => move(-1)), button('Next →', () => move(1)),
+    button('Auto-next', () => setAuto(!auto), { on: auto, label: 'Move on by itself after each note' }),
+    button(ev ? 'Clear' : 'Rest', () => (ev ? change((s) => setNotes(s, voice, t, [])) : move(1)), { keep: 'clear', label: ev ? 'Clear the notes here' : 'Leave a rest and move on' }));
+
+  const on = { pick, toggle: (note, at, adding) => change((s) => swap(s, sel, at, adding ? [note] : []), at, adding && !ev) };
+  const pad = instrument === 'guitar' ? neck(sheet, notes, line, on) : instrument === 'piano' ? keyboard(notes, line, on) : drumPads(KIT, notes, on);
+  pad.dataset.kind = `${instrument}${voice}`;
+
+  const row = make('div', { className: 'row more' });
+  if (instrument === 'piano') {
+    row.append(button(voice ? 'Go to right hand' : 'Go to left hand', () => hand(1 - voice), { keep: 'hand' }));
+    if (notes.some((n) => n.p === line)) for (const [text, key] of [['Note up', 'ArrowUp'], ['Note down', 'ArrowDown']]) {
+      row.append(button(text, () => { const a = keyAction(sheet, sel, { key }); if (a) change(a.edit, a.line); }));
     }
-  } else if (sheet.instrument === 'piano') {
-    notes.forEach(({ p }, i) => {
-      const name = button(pitchName(p), () => pick(p), false, `${i}name`);
-      name.setAttribute('aria-pressed', p === sel.line);
-      const chip = make('span', { className: 'chip' }, name);
-      for (const [text, label, key] of [['▲', 'up', 'ArrowUp'], ['▼', 'down', 'ArrowDown'], ['✕', 'remove', 'Delete']]) {
-        const act = () => { const a = keyAction(sheet, { ...sel, line: p }, { key }); if (a) change(a.edit, a.line); };
-        const b = button(text, act, false, `${i}${label}`);
-        b.setAttribute('aria-label', `${pitchName(p)} ${label}`);
-        chip.append(b);
-      }
-      what.append(chip);
-    });
-    const add = make('input', { className: 'add', placeholder: 'Add C4' });
-    add.dataset.keep = 'add';
-    add.setAttribute('aria-label', 'Add a note, for example C4 or F#5');
-    add.onchange = () => { const p = parsePitch(add.value); if (p === null) { add.value = ''; add.placeholder = 'like F#4'; } else change((s) => swap(s, sel, null, [{ p }]), p); };
-    what.append(add);
-  } else {
-    Object.keys(KIT).map(Number).forEach((p, i) => {
-      const box = make('input', { type: 'checkbox', checked: notes.some((n) => n.p === p) });
-      box.dataset.keep = `d${p}`;
-      box.onchange = () => change((s) => swap(s, sel, p, box.checked ? [{ p }] : []), p);
-      what.append(make('label', { className: 'drum' }, box, ` ${i + 1} ${KIT[p]}`));
-    });
   }
-
-  const row = make('div', { className: 'row' }, button('← Previous', () => move(-1)), button('Next →', () => move(1)));
+  if (instrument !== 'drums' && voice === 0) {
+    const name = chordAt(sheet, t, sel.from)?.name ?? '', box = make('input', { className: 'chord', value: name, placeholder: 'none', maxLength: 24, autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
+    box.dataset.keep = 'chord';
+    box.onchange = () => change((s) => write(s, t, box.value.trim(), sel.from));
+    row.append(make('label', {}, 'Chord ', box));
+    if (pickChord) row.append(button('Chord library', () => pickChord(t, sel.from)));
+    if (name && chordNotes(sheet, name)) row.append(button(`Write out ${name}`, () => change((s) => putNotes(s, sel, chordNotes(s, name)), undefined, !ev), { keep: 'chord-notes' }));
+  }
+  row.append(button('Repeat this bar', () => change((s) => { repeatBar(s, bar); return t + s.perBar * BEAT; })));
   if (ev) {
     const edit = (fn) => change((s) => fn(s, eventAt(s, voice, t)));
-    if (sheet.instrument !== 'drums') {
-      const len = make('select');
-      for (const d of lengthChoices(sheet, voice, ev)) len.add(new Option(LENGTHS[d] ?? `${+(d / BEAT).toFixed(2)} beats`, d, false, d === ev.d));
-      len.dataset.keep = 'len';
-      len.onchange = () => edit((s, e) => { setLength(e, +len.value); return e.t; });
-      row.append(make('label', {}, 'Length ', len));
-    }
     row.append(
       button('Earlier', () => edit((s, e) => nudge(s, voice, e, -1))), button('Later', () => edit((s, e) => nudge(s, voice, e, 1))),
-      button('Split in two', () => edit((s, e) => { split(s, voice, e); }), !split(structuredClone(sheet), voice, structuredClone(ev))),
-      button('Make it a rest', () => change((s) => setNotes(s, voice, t, []))),
+      button('Split in two', () => edit((s, e) => { split(s, voice, e); }), { disabled: !split(structuredClone(sheet), voice, structuredClone(ev)) }),
     );
-  } else row.append(make('span', { textContent: 'This is a rest.' }));
-  if (sheet.instrument !== 'drums' && voice === 0) {
-    const chord = make('input', { className: 'chord', value: chordAt(sheet, t, sel.from)?.name ?? '', placeholder: 'none', maxLength: 24 });
-    chord.dataset.keep = 'chord';
-    chord.onchange = () => change((s) => write(s, t, chord.value.trim(), sel.from));
-    row.append(make('label', {}, 'Chord name ', chord));
-    if (pickChord) row.append(button('Chord library', () => pickChord(t, sel.from)));
   }
-  row.append(button('Add a bar after', () => change((s) => insertBar(s, bar + 1))), button('Delete this bar', () => change((s) => { deleteBar(s, bar); return Math.min(t, s.bars * s.perBar * BEAT - BEAT); }), sheet.bars < 2));
-  panel.append(what, row, make('p', { className: 'keys', textContent: HELP[sheet.instrument] }));
+  row.append(button('Add a bar after', () => change((s) => insertBar(s, bar + 1))), button('Delete this bar', () => change((s) => { deleteBar(s, bar); return Math.min(t, s.bars * s.perBar * BEAT - BEAT); }), { disabled: sheet.bars < 2 }));
+  panel.append(steps, lengthRow(ev && hasButton(ev.d) ? ev.d : ev ? 0 : sel.pen, length), pad, row, make('p', { className: 'keys-help', textContent: HELP[instrument] }));
+  slide(pad, slid[pad.dataset.kind] ?? null, voice ? 'p48' : 'p60');
+  row.scrollLeft = far;
 }

@@ -17,7 +17,7 @@ const sheets = {
   piano: { ...base, instrument: 'piano', perBar: 3, key: { signature: 'Eb' }, chords: [{ t: 0, name: 'Eb' }],
     voices: [[{ t: 0, d: 12, n: [{ p: 63 }, { p: 67 }] }, { t: 18, d: 30, n: [{ p: 70 }] }], [{ t: 0, d: 36, n: [{ p: 39 }] }, { t: 45, d: 3, n: [{ p: 44 }] }]] },
   drums: { ...base, instrument: 'drums', key: null,
-    voices: [[{ t: 0, d: 6, n: [{ p: 35 }, { p: 49 }] }, { t: 6, d: 6, n: [{ p: 42 }] }, { t: 12, d: 12, n: [{ p: 38 }] }, { t: 60, d: 12, n: [{ p: 47 }] }]] },
+    voices: [[{ t: 0, d: 6, n: [{ p: 35 }, { p: 49 }] }, { t: 6, d: 6, n: [{ p: 42 }] }, { t: 12, d: 12, n: [{ p: 38 }] }, { t: 60, d: 12, n: [{ p: 47 }] }, { t: 72, d: 6, n: [{ p: 46 }, { p: 51 }] }, { t: 78, d: 6, n: [{ p: 48 }] }, { t: 84, d: 12, n: [{ p: 43 }] }]] },
 };
 
 /** [tick, pitch] of every note struck, straight from the sheet. */
