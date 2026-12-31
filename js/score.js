@@ -7,13 +7,15 @@
 // t and d are start and length in ticks, 12 to a beat, and t = 0 is the first bar line.
 // shapes holds the guitar shapes a person chose, six frets from the low string up; other chords use the library's.
 // strum is null, or the strokes a person set, and loud is how loud the recording is on each half beat of a bar; see strum.js.
+// groove, only in a guitar arrangement, is the share of bars where the song's own rhythm has a stroke on each half beat.
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
 // Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
 // sync has [start, end] in seconds of the recording for each beat (null for bars added by hand), and heard is the
 // recording's own tempo. simplify is the Simplifier's position, 0 to 100.
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
-import { arrange } from './arrange.js';
+import { arrange, loudBars } from './arrange.js';
+import { patterns, usualBar } from './rhythm.js';
 import { simplified } from './simplify.js';
 import { loudness, strokes } from './strum.js';
 
@@ -234,11 +236,11 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
   const strings = tune.strings.map((p) => p + capo);
   if (instrument === 'guitar') notes = notes.filter((n) => n.pitch >= strings[0] && n.pitch <= strings[5] + 19 - capo);
 
-  let voices, first, bars;
+  let voices, first, bars, groove = null;
   if (arranged) {
-    const song = guitarPart({ tune: result.tune, backing: tidyNotes(backing), level: result.level }, beatChords, { grid, key, tuning: tune, capo, strings, style: part });
+    const song = guitarPart({ tune: result.tune, backing: tidyNotes(backing), level: result.level, hits: result.hits }, beatChords, { grid, key, tuning: tune, capo, strings, style: part });
     if (!song) return null;
-    ({ voices, first, bars } = song);
+    ({ voices, first, bars, groove } = song);
   } else if (instrument === 'piano') voices = [notes.filter((n) => n.pitch >= 60), notes.filter((n) => n.pitch < 60)].map((v) => toEvents(v, grid));
   else voices = [toEvents(notes, grid)];
   if (!arranged) {
@@ -271,7 +273,7 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
     heard: grid.tempo,
     sync, loud: instrument === 'guitar' && audio ? loudness(audio, sync, grid.perBar) : null,
     chords: instrument === 'drums' ? [] : chords, shapes: {}, strum: null,
-    ...(instrument === 'guitar' && { part }),
+    ...(instrument === 'guitar' && { part }), ...(groove && { groove }),
     voices: arranged ? voices : voices.map((v) => lengths(v, grid, instrument !== 'drums', stop).map((e) => ({
       t: e.tick - zero, d: e.end - e.tick,
       n: e.tab ? e.tab.map((p) => ({ s: p.string, f: p.fret, c: sure(e.notes.find((n) => n.pitch === strings[p.string] + p.fret)) })) : e.notes.map((n) => ({ p: n.pitch, c: sure(n) })).sort((a, b) => a.p - b.p),
@@ -329,11 +331,14 @@ function guitarPart(heard, beatChords, { grid, key, tuning, capo, strings, style
   const first = Math.max(Math.floor(Math.min(...played) / barTicks), -1), bars = Math.floor(Math.max(...played) / barTicks) - first + 1, zero = first * barTicks;
   const chords = runs.map((r) => ({ ...r, t: Math.max(0, r.t - zero), end: r.end - zero })).filter((r) => r.end > 0);
   const scale = new Set([0, 2, 4, 5, 7, 9, 11].map((d) => (d + key.sig) % 12));
-  let events = arrange(heard, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, from: (grid.phase + zero / BEAT) / grid.split, split: grid.split, bars, chords, tuning, capo, strings, scale, style });
+  const from = (grid.phase + zero / BEAT) / grid.split, loud = loudBars(heard.level, bars, grid.perBar / grid.split, from);
+  // a song written at double its count has two of our beats in each measured one, so there the usual pattern has to do
+  const strokes = grid.split === 1 ? patterns(heard.hits, { bars, perBar: grid.perBar, from, loud, beatSeconds: grid.gap }) : null;
+  let events = arrange({ ...heard, loud, strokes }, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, bars, chords, tuning, capo, strings, scale, style });
   if (!events.length) return null;
   const skip = Math.floor(events[0].t / barTicks); // start where the music does
   events = events.map((e) => ({ ...e, t: e.t - skip * barTicks, end: e.end - skip * barTicks }));
-  return { first: first + skip, bars: bars - skip, voices: [events.map((e) => ({ t: e.t, d: e.end - e.t, n: e.notes.map(({ s, f, c }) => ({ s, f, c })), ...(e.stroke && { stroke: e.stroke }) }))] };
+  return { first: first + skip, bars: bars - skip, groove: strokes && usualBar(strokes, loud, grid.perBar), voices: [events.map((e) => ({ t: e.t, d: e.end - e.t, n: e.notes.map(({ s, f, c }) => ({ s, f, c })), ...(e.stroke && { stroke: e.stroke }) }))] };
 }
 
 const odds = (x) => 1 / (1 + Math.exp(-x));

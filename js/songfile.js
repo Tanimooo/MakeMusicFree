@@ -42,6 +42,7 @@ export function writeSong(sheet) {
   setting('recording seconds', sheet.recording?.seconds);
   setting('recording tempo', sheet.heard);
   setting('recording loudness', sheet.loud?.join(' '));
+  setting('recording rhythm', sheet.groove?.join(' '));
 
   if (sheet.chords.length) section('Chords', sheet.chords.map((c) => `${place(c.t)} ${flat(c.name) || 'N.C.'}`));
   const shapes = Object.entries(sheet.shapes ?? {});
@@ -75,7 +76,7 @@ export function writeSong(sheet) {
 /** Something wrong with the text, in words for the person who opened it. */
 export class SongError extends Error {}
 const TITLES = { notes: 'notes', 'left hand': 'left', chords: 'chords', 'chord shapes': 'shapes', lyrics: 'lyrics', timing: 'timing' };
-const SETTINGS = ['format', 'instrument', 'tempo', 'beats per bar', 'bars', 'key', 'tuning', 'capo', 'guitar part', 'strum', 'triplet beats', 'simplifier', 'beats guessed', 'recording', 'recording seconds', 'recording tempo', 'recording loudness'];
+const SETTINGS = ['format', 'instrument', 'tempo', 'beats per bar', 'bars', 'key', 'tuning', 'capo', 'guitar part', 'strum', 'triplet beats', 'simplifier', 'beats guessed', 'recording', 'recording seconds', 'recording tempo', 'recording loudness', 'recording rhythm'];
 
 /** Returns { sheet, whole }. whole is false when the end of the text is missing. Throws a SongError. */
 export function readSong(text) {
@@ -197,7 +198,7 @@ export function readSong(text) {
     }
   }
   const strum = set.strum?.split(' ').map((s) => (s === '.' ? '' : s));
-  const loud = decimals('recording loudness'), [seconds] = decimals('recording seconds') ?? [], [heard] = decimals('recording tempo') ?? [];
+  const loud = decimals('recording loudness'), groove = decimals('recording rhythm'), [seconds] = decimals('recording seconds') ?? [], [heard] = decimals('recording tempo') ?? [];
   const named = head.findIndex((l) => /^#( |$)/.test(l)); // without the #, the title is the first line
   const title = named >= 0 ? head[named].slice(2) : head[0]?.startsWith('A song saved from TrainTanmay') ? '' : head[0] ?? '';
   const sheet = {
@@ -206,7 +207,7 @@ export function readSong(text) {
     tempo: number('tempo', 20, 400), guessedBeats: set['beats guessed'] === 'yes',
     key: tonic < 0 ? null : { name: minor[0], signature: KEYS[(tonic + (minor[2] === 'minor' ? 3 : 0)) % 12] },
     triplets: [...inThrees], heard: heard > 0 ? heard : undefined, sync,
-    loud: loud?.length === perBar * 2 ? loud : null,
+    loud: loud?.length === perBar * 2 ? loud : null, ...(groove?.length === perBar * 2 && { groove }),
     chords: [...chords].sort((a, b) => a[0] - b[0]).map(([t, name]) => ({ t, name })), shapes: Object.fromEntries(shapes),
     strum: strum?.length === perBar * 2 && strum.every((s) => ['', 'D', 'd', 'U', 'u'].includes(s)) ? strum : null,
     voices: piano ? [readVoice(parts.notes), readVoice(parts.left)] : [readVoice(parts.notes)],
