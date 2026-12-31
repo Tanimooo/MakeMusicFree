@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { pairBars, usualCount } from '../js/beats.js';
+import { detectChords } from '../js/chords.js';
+import { drumActivations } from '../js/drums.js';
+import { guitarNotes } from '../js/guitarnet.js';
+import { frameTime, tidyNotes } from '../js/pitch.js';
+import { refillPiano } from '../js/transcribe.js';
+
+const steady = (n, gap) => Array.from({ length: n }, (_, i) => i * gap);
+const every = (n, k) => Array.from({ length: Math.ceil(n / k) }, (_, i) => i * k);
+
+test('slow bars of two become bars of four, and quick bars of six become slow beats of three', () => {
+  const slow = usualCount({ beats: steady(33, 1), downbeats: every(33, 2) });
+  assert.equal(slow.beats.length, 65);
+  assert.deepEqual(slow.downbeats.slice(0, 3), [0, 4, 8]);
+  const quick = usualCount({ beats: steady(61, 0.33), downbeats: every(61, 6) });
+  assert.equal(quick.beats.length, 21);
+  assert.ok(Math.abs(quick.beats[1] - 0.99) < 1e-9);
+  assert.deepEqual(quick.downbeats.slice(0, 3), [0, 2, 4]);
+  const usual = { beats: steady(33, 0.5), downbeats: every(33, 4) };
+  assert.deepEqual(usualCount(usual), usual);
+});
+
+test('bars of two are paired so that the chords change on the bar line', () => {
+  const beats = steady(33, 0.5), chords = beats.slice(1).map((_, b) => ({ name: Math.floor((b + 2) / 4) % 2 ? 'C' : 'G' }));
+  assert.deepEqual(pairBars({ beats, downbeats: every(33, 2) }, chords).slice(0, 3), [2, 6, 10]);
+  assert.deepEqual(pairBars({ beats, downbeats: every(33, 3) }, chords), every(33, 3));
+});
+
+/** What the note model gives for these held notes: [first second, last second, pitches]. */
+function heard(parts, seconds) {
+  const T = Math.round(seconds * 86), note = new Float32Array(T * 88), onset = new Float32Array(T * 88);
+  for (const [a, b, pitches] of parts) for (const p of pitches) {
+    const from = Math.round(a * 86.13);
+    for (let t = from; t < Math.min(T, Math.round(b * 86.13)); t++) note[t * 88 + p - 21] = 0.8 - 0.004 * (t - from);
+    onset[from * 88 + p - 21] = 0.9;
+  }
+  return { note, onset, T };
+}
+
+test('chords are named, with the bass on another note too', () => {
+  const act = heard([[0, 2, [36, 60, 64, 67]], [2, 4, [47, 62, 67, 71]], [4, 6, [45, 60, 64, 69]], [6, 8, [41, 60, 65, 69]]], 8);
+  const names = detectChords(act, frameTime, steady(17, 0.5), [0, 4, 8, 12, 16]).map((c) => c?.name);
+  assert.deepEqual([names[1], names[5], names[9], names[13]], ['C', 'G', 'Am', 'F']);
+  assert.ok(detectChords(heard([], 8), frameTime, steady(17, 0.5), [0, 4, 8, 12]).every((c) => c === null));
+});
+
+test('guitar notes come with how sure they are', () => {
+  const notes = guitarNotes(heard([[0.5, 1, [52]], [1, 1.5, [55]], [1.5, 2, [59]]], 3));
+  assert.deepEqual(tidyNotes(notes).map((n) => n.pitch), [52, 55, 59]);
+  assert.ok(notes.every((n) => n.sure > 0 && n.sure <= 1));
+});
+
+test('drums are heard the same however loud the recording is', async () => {
+  const hit = Float32Array.from({ length: 44100 }, (_, i) => (i % 22050 < 2000 ? Math.sin(i / 9) * Math.exp(-(i % 22050) / 500) : 0));
+  const seen = async (gain) => { const all = []; await drumActivations(hit.map((v) => v * gain), async (_, { x: [d] }) => { all.push(...d); return { y: new Float32Array((d.length / 84) * 5) }; }); return all; };
+  const [loud, soft] = [await seen(0.9), await seen(0.01)];
+  assert.ok(loud.every((v, i) => Math.abs(v - soft[i]) < 1e-3));
+});
+
+test('a piano the splitter took for something else is put back', () => {
+  const tone = (v) => new Float32Array(1000).fill(v), piano = [tone(0.01), tone(0.01)];
+  assert.equal(refillPiano(piano, tone(0.2), tone(0.02)), 1);
+  assert.ok(Math.abs(piano[0][5] - 0.21) < 1e-6 && Math.abs(piano[1][5] - 0.21) < 1e-6);
+  const clear = [tone(0.1), tone(0.1)];
+  assert.equal(refillPiano(clear, tone(0.2), tone(0.2)), 0);
+  assert.ok(Math.abs(clear[0][5] - 0.1) < 1e-6);
+});

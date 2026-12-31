@@ -1,7 +1,7 @@
 // Drum transcription with the ADTOF model: kick, snare, toms, hi-hat, cymbals.
 import { filteredSpectrogram, hann } from './dsp.js';
 
-const LABELS = [35, 38, 47, 42, 49], THRESH = [0.22, 0.24, 0.32, 0.22, 0.3];
+const LABELS = [35, 38, 47, 42, 49], THRESH = [0.16, 0.14, 0.36, 0.14, 0.18];
 
 function logBank() {
   const nfft = 2048, sr = 44100, bins = [];
@@ -21,17 +21,35 @@ function logBank() {
   return bank;
 }
 
+/** How loud the hits are: the loudest sample of each tenth of a second, near the top of those that have any sound. */
+function hitLevel(x) {
+  const tops = [];
+  for (let i = 0; i < x.length; i += 4410) {
+    let top = 0;
+    for (let k = i; k < Math.min(x.length, i + 4410); k++) top = Math.max(top, Math.abs(x[k]));
+    tops.push(top);
+  }
+  const loudest = tops.reduce((a, b) => Math.max(a, b), 0), heard = tops.filter((v) => v > loudest * 0.01).sort((a, b) => a - b);
+  return heard[Math.floor(heard.length * 0.95)] || 1;
+}
+
+/**
+ * The model hears different things in quiet and loud drums: cymbals and hi-hats come out better quiet, kick, snare and toms
+ * better loud. So it listens at both levels, whatever the level of the recording, and the two are averaged.
+ */
+const LEVELS = [0.1, 1];
 export async function drumActivations(mono44, run, progress = () => {}) {
   const { data, T, F } = filteredSpectrogram(mono44, {
-    nfft: 2048, hop: 441, window: hann(2048, false), pad: 'zero', bins: 1024, bank: logBank(), scale: (v) => Math.log10(1 + v),
+    nfft: 2048, hop: 441, window: hann(2048, false), pad: 'zero', bins: 1024, bank: logBank(), scale: (v) => v,
   });
-  const act = new Float32Array(T * 5), CHUNK = 2000, EDGE = 200;
+  const act = new Float32Array(T * 5), CHUNK = 2000, EDGE = 200, level = hitLevel(mono44);
   for (let s = 0; s < T; s += CHUNK) {
-    const a = Math.max(0, s - EDGE), b = Math.min(T, s + CHUNK + EDGE);
-    const { y } = await run('drums', { x: [data.slice(a * F, b * F), [1, b - a, F, 1]] });
-    const e = Math.min(T, s + CHUNK);
-    act.set(y.subarray((s - a) * 5, (e - a) * 5), s * 5);
-    progress(e / T);
+    const a = Math.max(0, s - EDGE), b = Math.min(T, s + CHUNK + EDGE), e = Math.min(T, s + CHUNK);
+    for (const [i, want] of LEVELS.entries()) {
+      const { y } = await run('drums', { x: [data.slice(a * F, b * F).map((v) => Math.log10(1 + (v * want) / level)), [1, b - a, F, 1]] });
+      for (let k = s * 5; k < e * 5; k++) act[k] += y[k - a * 5] / LEVELS.length;
+      progress((s + ((e - s) * (i + 1)) / LEVELS.length) / T);
+    }
   }
   return { act, T };
 }

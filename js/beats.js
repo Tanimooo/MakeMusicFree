@@ -46,3 +46,40 @@ function peaks(a) {
   }
   return out;
 }
+
+const middle = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+/** The number of beats most bars have, and which beat (0 to perBar - 1) they start on. */
+function bars(downbeats) {
+  const count = {};
+  downbeats.slice(1).forEach((d, i) => { const n = d - downbeats[i]; count[n] = (count[n] ?? 0) + n; });
+  const perBar = +(Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0), votes = new Array(perBar).fill(0);
+  if (perBar) for (const d of downbeats) votes[d % perBar]++;
+  return { perBar, phase: votes.indexOf(Math.max(...votes)) };
+}
+const every = (n, from, step) => Array.from({ length: Math.max(0, Math.ceil((n - from) / step)) }, (_, i) => from + i * step);
+
+/**
+ * Counts the song the way people write it down. Slow bars of 2 are fast bars of 4 heard at half speed, and quick
+ * bars of 6 are slow beats of three. Takes and returns { beats, downbeats }.
+ */
+export function usualCount({ beats, downbeats }) {
+  if (beats.length < 8) return { beats, downbeats };
+  const { perBar, phase } = bars(downbeats), tempo = 60 / middle(beats.slice(1).map((b, i) => b - beats[i]));
+  if (perBar === 2 && tempo < 70) {
+    return { beats: beats.flatMap((b, i) => (i < beats.length - 1 ? [b, (b + beats[i + 1]) / 2] : [b])), downbeats: downbeats.map((d) => 2 * d) };
+  }
+  if (perBar === 6 && tempo > 150) {
+    const keep = every(beats.length, phase % 3, 3);
+    return { beats: keep.map((i) => beats[i]), downbeats: every(keep.length, Math.floor(phase / 3), 2) };
+  }
+  return { beats, downbeats };
+}
+
+/** Writes bars of 2 as bars of 4, starting where the chords change. chords: one per beat, or none. */
+export function pairBars({ beats, downbeats }, chords = []) {
+  const { perBar, phase } = bars(downbeats);
+  if (perBar !== 2) return downbeats;
+  const votes = [0, 0];
+  chords.forEach((c, b) => { if (b && c && c.name !== chords[b - 1]?.name && (b - phase) % 2 === 0) votes[((b - phase) / 2) & 1]++; });
+  return every(beats.length, phase + (votes[1] > votes[0] ? 2 : 0), 4);
+}
