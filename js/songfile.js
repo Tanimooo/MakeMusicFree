@@ -9,7 +9,7 @@ const END = 'End of song';
 const DRUM_NAMES = { 35: 'Kick', 38: 'Snare', 42: 'HiHat', 47: 'Tom', 49: 'Crash', 46: 'OpenHat', 51: 'Ride', 48: 'HighTom', 43: 'FloorTom' };
 const DRUM_PITCHES = Object.fromEntries(Object.entries(DRUM_NAMES).map(([p, name]) => [name.toLowerCase(), +p]));
 const NOTE_HELP = {
-  guitar: '5/3 is string 5 (1 is the thinnest), fret 3. An h after the fret is a hammer-on or pull-off into the next note, an s is a slide',
+  guitar: '5/3 is string 5 (1 is the thinnest), fret 3. An h after the fret is a hammer-on or pull-off into the next note, an s is a slide, and b1, b2 or b3 bends it up that many semitones (b2r comes back down)',
   piano: 'C4 is middle C',
   drums: 'the drums are Kick, Snare, HiHat, OpenHat, Ride, Crash, HighTom, Tom and FloorTom',
 };
@@ -128,8 +128,8 @@ export function readSong(text) {
     const [, name, sure] = /^([^~]+)(?:~(\d{1,3}))?$/.exec(text) ?? [];
     let note = null;
     if (guitar) {
-      const m = /^([1-6])\/(\d{1,2})([hs])?$/.exec(name);
-      if (m && +m[2] <= 24) note = { s: 6 - m[1], f: +m[2], ...(m[3] && { x: m[3] }) };
+      const m = /^([1-6])\/(\d{1,2})(h|s|b[123]r?)?$/.exec(name);
+      if (m && +m[2] <= 24) note = { s: 6 - m[1], f: +m[2], ...(m[3] && (+m[2] || m[3][0] !== 'b') && { x: m[3] }) };
     } else {
       const p = piano ? parsePitch(name ?? '') : Object.hasOwn(DRUM_PITCHES, name?.toLowerCase() ?? '') ? DRUM_PITCHES[name.toLowerCase()] : null;
       if (p !== null) note = { p };
