@@ -1,6 +1,6 @@
 // Writes a sheet as MusicXML, which MuseScore, Sibelius, Finale and Dorico can open.
 import { parseChord } from './chords.js';
-import { BEAT, TUNINGS, firstFret, leadsTo, pieces, restPieces, shapeOf, shownVoices } from './score.js';
+import { BEAT, TUNINGS, bendOf, firstFret, leadsTo, pieces, restPieces, shapeOf, shownVoices } from './score.js';
 
 const VALUE = { 48: ['whole'], 36: ['half', 1], 24: ['half'], 12: ['quarter'], 9: ['eighth', 1], 6: ['eighth'], 3: ['16th'], 8: ['quarter', 0, 1], 4: ['eighth', 0, 1] };
 const FIFTHS = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, Db: -5, Ab: -4, Eb: -3, Bb: -2, F: -1 };
@@ -62,7 +62,9 @@ export function toMusicXml(sheet, view = 'full') {
           };
           const before = !i && at > 0 && events[at - 1].n.find((o) => leadsTo(events, at - 1, o) === n), after = i === list.length - 1 && at >= 0 && leadsTo(events, at, n);
           const joins = [before && joined('stop', before.x, n.f > before.f), after && joined('start', n.x, after.f > n.f)].filter(Boolean);
-          const marks = [stop && '<tied type="stop"/>', start && '<tied type="start"/>', !k && bracket, ...joins.map((j) => j.mark), tab && `<technical><string>${6 - n.s}</string><fret>${n.f}</fret>${joins.map((j) => j.how).join('')}</technical>`].filter(Boolean).join('');
+          const bent = !i && instrument === 'guitar' && bendOf(n);
+          const bends = bent ? `<bend><bend-alter>${bent[0]}</bend-alter></bend>${bent[1] ? `<bend><bend-alter>-${bent[0]}</bend-alter><release/></bend>` : ''}` : '';
+          const marks = [stop && '<tied type="stop"/>', start && '<tied type="start"/>', !k && bracket, ...joins.map((j) => j.mark), tab && `<technical><string>${6 - n.s}</string><fret>${n.f}</fret>${joins.map((j) => j.how).join('')}${bends}</technical>`].filter(Boolean).join('');
           out.push(`<note>${k ? '<chord/>' : ''}${what}<duration>${p.take}</duration>${stop ? '<tie type="stop"/>' : ''}${start ? '<tie type="start"/>' : ''}${instrument === 'drums' ? `<instrument id="P1-I${n.p}"/>` : ''}${tail(kit?.[3] ? `<notehead>${kit[3]}</notehead>` : '')}${marks ? `<notations>${marks}</notations>` : ''}</note>`);
         });
       });

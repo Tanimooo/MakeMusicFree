@@ -134,3 +134,27 @@ test('hammer-ons, pull-offs and slides are drawn, saved and exported, and only i
   ed.split(s, 0, ed.eventAt(s, 0, 24)); assert.deepEqual(s.voices[0].filter((e) => e.t >= 24 && e.t < 72).map((e) => e.n[0].x), [undefined, 's']);
   key(0, 'h'); assert.equal(ed.eventAt(s, 0, 0).n[0].x, undefined);
 });
+
+test('bends are drawn, saved and exported, and never on an open string', () => {
+  const s = blankSheet('guitar'), sel = (t) => ({ voice: 0, t, pen: 12, line: 2 }), put = (t, pen, f) => ed.putNotes(s, { ...sel(t), pen }, [{ s: 2, f }]), x = (t) => ed.eventAt(s, 0, t).n[0].x;
+  const key = (t, k) => ed.keyAction(s, sel(t), { key: k })?.edit(s);
+  ['b1', 'b2', 'b3', 'b1r', 'b2r', 'b3r'].forEach((b, i) => { put(i * 12, 12, 7); ed.lead(s, sel(i * 12), 2, b); });
+  put(84, 24, 7); key(84, 'b'); // tied over the bar line
+  put(120, 12, 0); key(120, 'b'); ed.lead(s, sel(120), 2, 'b2');
+  assert.equal(x(120), undefined);
+  const read = (score) => score.tracks[0].staves[0].bars.flatMap((b) => b.voices[0].beats).flatMap((b) => b.notes).filter((n) => !n.isTieDestination).map((n) => (n.bendPoints ?? []).map((p) => p.value).join());
+  const want = ['0,2', '0,4', '0,6', '0,2,2,0', '0,4,4,0', '0,6,6,0', '0,4', ''];
+  assert.deepEqual(read(parse(s)), want);
+  assert.deepEqual(read(at.importer.ScoreLoader.loadScoreFromBytes(new at.exporter.Gp7Exporter().export(parse(s), new at.Settings()))), want);
+  assert.deepEqual(plain(readSong(writeSong(s)).sheet), plain(s));
+  const file = new at.midi.MidiFile();
+  new at.midi.MidiFileGenerator(parse(s), new at.Settings(), new at.midi.AlphaSynthMidiFileHandler(file, true)).generate();
+  assert.equal(file.events.filter((e) => e.type === at.midi.MidiEventType.NoteOn).length, 8);
+  const xml = toMusicXml(s);
+  assert.deepEqual([...xml.matchAll(/<bend-alter>(.*?)<\/bend-alter>/g)].map((m) => +m[1]), [1, 2, 3, 1, -1, 2, -2, 3, -3, 2]);
+  assert.equal(xml.match(/<release\/>/g).length, 3);
+  key(12, '+'); assert.equal(x(12), 'b2');
+  key(12, '0'); assert.equal(x(12), undefined, 'gone on an open string');
+  key(0, 's'); assert.equal(x(0), 's', 'a slide takes its place');
+  key(84, 'b'); assert.equal(x(84), undefined);
+});

@@ -49,7 +49,7 @@ Also: `sync` ([start, end] in seconds of the recording for each beat, or null), 
 
 `lyrics` is `[{ words: [{ t, d, text }] }]`, one entry per sung line. Its ticks are not snapped to the grid and can be negative. It is missing until someone looks for lyrics, and `[]` when nothing was sung.
 
-`t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. A guitar note can have `x`: `h` leads into the next note on its string with a hammer-on or pull-off, `s` with a slide; `leadsTo()` says whether that note is there. Piano has two voices, right hand then left.
+`t` and `d` are start and length in ticks, 12 to a beat, with `t = 0` at the first bar line. A note is `{s, f}` (string, 0 is the lowest, and fret counted from the capo) for guitar, or `{p}` (MIDI pitch) for piano and drums. A guitar note can have `x`: `h` leads into the next note on its string with a hammer-on or pull-off, `s` with a slide (`leadsTo()` says whether that note is there), and `b1` to `b3` bend it up that many semitones, with an `r` when it comes back down. Piano has two voices, right hand then left.
 
 ## Licences
 This app must stay free of charge: the drum model and the guitar splitter are non-commercial.

@@ -9,7 +9,7 @@
 // strum is null, or the strokes a person set, and loud is how loud the recording is on each half beat of a bar; see strum.js.
 // groove, only in a guitar arrangement, is the share of bars where the song's own rhythm has a stroke on each half beat.
 // A note is { s, f } (string and fret, string 0 is the lowest) for guitar, or { p } (MIDI pitch).
-// A guitar note can have x, how it leads into the next note on its string: 'h' (hammer-on or pull-off) or 's' (slide).
+// A guitar note can have x: 'h' (hammer-on or pull-off) or 's' (slide) into the next note on its string, or a bend, see BENDS.
 // Detected notes also have c, how sure we are of them (0 to 1). Notes added by hand have none.
 // sync has [start, end] in seconds of the recording for each beat (null for bars added by hand), and heard is the
 // recording's own tempo. pasted is true when the chords were pasted in, not heard. simplify is the Simplifier's position, 0 to 100.
@@ -400,10 +400,15 @@ export function restPieces(t, len, sheet, chords) {
   return cuts.slice(1).flatMap((end, i) => pieces(cuts[i], end - cuts[i], sheet));
 }
 
+/** Bends: how many semitones up, and whether it comes back down (r). An open string can't be bent. */
+export const BENDS = { b1: 'Half', b2: 'Full', b3: '1½', b1r: 'Half, and back', b2r: 'Full, and back', b3r: '1½, and back' };
+/** [semitones, comes back] of a bent note, or null. */
+export const bendOf = (n) => (n.f > 0 && Object.hasOwn(BENDS, n.x ?? '') ? [+n.x[1], n.x.endsWith('r')] : null);
+
 /** The note that note n of events[i] leads into, or null: the next one, on the same string, with no rest in between. */
 export function leadsTo(events, i, n) {
   const next = events[i + 1];
-  if (!n.x || !next || events[i].t + events[i].d !== next.t) return null;
+  if ((n.x !== 'h' && n.x !== 's') || !next || events[i].t + events[i].d !== next.t) return null;
   return next.n.find((o) => o.s === n.s && o.f !== n.f) ?? null;
 }
 
@@ -486,8 +491,9 @@ export function writeSheet(sheet, view = 'full') {
     });
     const [events] = shownVoices(sheet, view);
     // a slide picks the second note again, so that it is in the MIDI file too
-    const mark = (ev, n) => (n.x && leadsTo(events, events.indexOf(ev), n) ? { h: '{h}', s: '{ss}' }[n.x] : '');
-    const write = (ev, tie, last) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}${last ? mark(ev, n) : ''}`));
+    const mark = (ev, n) => (leadsTo(events, events.indexOf(ev), n) ? { h: '{h}', s: '{ss}' }[n.x] : '');
+    const bend = (n) => { const b = bendOf(n); return b ? `{b (0 ${b[0] * 2}${b[1] ? ' 0' : ''})}` : ''; }; // in quarter tones
+    const write = (ev, tie, last) => group(ev.n.map((n) => `${tie ? '-' : n.f}.${6 - n.s}${tie ? '' : bend(n)}${last ? mark(ev, n) : ''}`));
     return `${head}\\track "Guitar" \\staff {score tabs} \\tuning (${[...tune.strings].reverse().map(pitchName).join(' ')}) \\capo ${sheet.capo} \\instrument acousticguitarsteel\n${defs.join('\n')}\n${time}${writeVoice(events, sheet, write, chords)}`;
   }
   if (instrument === 'piano') {
