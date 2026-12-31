@@ -5,7 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
 <title>TrainTanmay Music</title>
 <meta name="description" content="Drop a song, get guitar tab, piano sheet music or a drum chart you can edit, or write your own from a blank page. Free, and the song stays on your computer.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='1.500' y='6' width='29' height='20' rx='3' fill='%232563eb' stroke='%2318181b' stroke-width='2'/><rect x='6' y='10' width='20' height='9' rx='2' fill='%23bef264'/><circle cx='11.500' cy='14.500' r='2.500' fill='%2318181b'/><circle cx='20.500' cy='14.500' r='2.500' fill='%2318181b'/></svg>">
+<meta name="theme-color" content="#FAF6EE">
+<meta name="apple-mobile-web-app-title" content="TrainTanmay">
+<link rel="icon" href="icons/tab-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="icons/tab.svg" sizes="any" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="editor.css">
@@ -168,7 +173,7 @@
           <button id="page-setup" type="button" data-for="guitar piano drums" data-own>Page setup</button>
           <label data-for="guitar piano">Show <select id="view"><option value="full">Every note</option><option value="chords">Chords only</option><option value="held">Chords as notes</option></select></label>
           <button id="own-chords" type="button" data-for="guitar piano" data-raw>Paste chords</button>
-          <label data-for="guitar" data-raw>Guitar part <select id="part"><option value="tune">Tune and chords</option><option value="strum">Strum and sing</option><option value="recorded">As recorded</option></select></label>
+          <label data-for="guitar" data-raw>Guitar part <select id="part"><option value="tune">Tune and chords</option><option value="strum">Strum and sing</option><option value="piano">From the piano and band</option><option value="recorded">As recorded</option></select></label>
           <label data-for="guitar" data-raw id="detail-label">Detail <select id="detail"><option value="normal" selected>Normal</option><option value="full">More notes</option></select></label>
           <label data-for="guitar" data-raw>Tuning <select id="tuning"></select></label>
           <label data-for="guitar" data-raw>Capo <select id="capo"></select></label>

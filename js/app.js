@@ -214,6 +214,7 @@ function about() {
   const from = {
     tune: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: ${sung ? 'the sung tune' : 'the clearest tune we heard'} on top of the song's chords. Too busy? Slide the Simplifier up, or pick "Strum and sing".`,
     strum: `${few ? `${few}this` : 'This'} is an arrangement, not what the band plays: the song's chords, picked where it is quiet and strummed where it is loud.`,
+    piano: `${few ? `${few}this` : 'This'} is what the piano and the band play, moved onto guitar: bass on the low strings, the tune on top. Want the singing in it? Pick "Tune and chords".`,
     recorded: sheet.instrument === 'guitar' ? guitar < 0.6 && `The guitar only plays in about ${Math.round(guitar * 10) * 10}% of this song, so there are gaps. "Tune and chords" fills the whole song.` : few && `${few}this is what the other instruments play, written for ${sheet.instrument}.`,
   }[result ? sheet.part ?? 'recorded' : ''];
   const pasted = sheet.pasted && 'The chords are the ones you pasted in.';
@@ -597,7 +598,7 @@ function showMixer() {
 }
 
 function showSimplifier() {
-  const off = $('view').value !== 'full', n = hiddenNotes(sheet), extra = ['tune', 'strum'].includes(sheet.part) ? 'extra' : 'shaky';
+  const off = $('view').value !== 'full', n = hiddenNotes(sheet), extra = ['tune', 'strum', 'piano'].includes(sheet.part) ? 'extra' : 'shaky';
   $('simplify').value = sheet.simplify ?? 0;
   $('simplify').disabled = off;
   $('simplify-info').textContent = off ? 'chords only' : n ? `${n} ${extra} note${n > 1 ? 's' : ''} hidden` : sheet.simplify ? `nothing ${extra} here` : 'every note';

@@ -156,3 +156,29 @@ test('a song that came without loudness, like the sample riff, still gets every 
   delete song.level;
   for (const part of ['strum', 'tune']) assert.ok(makeSheet(song, { part }).voices[0].length > 0, part);
 });
+
+// what a piano plays under the same chords: low octave on 1, then a broken chord with a tune note on top
+const PIANO = Array.from({ length: 64 }, (_, b) => {
+  const root = [43, 40, 36, 38][(b >> 2) % 4], third = root === 40 ? 3 : 4, at = b * 0.6, note = (t, pitch, amp = 0.7) => ({ start: at + t, end: at + t + 0.28, pitch, amp, attack: 0.9 });
+  return [...(b % 4 ? [] : [note(0, root)]), note(0.002, root + 12 + [0, 7, third, 7][b % 4]), note(0.3, root + 12 + 7), note(0.004, TUNE[b % 8])];
+}).flat();
+
+test('what a piano plays is moved to guitar: same rhythm, bass and tune, in reach of one hand', () => {
+  for (const capo of ['auto', 0, 3]) for (const tuning of ['standard', 'dropD']) {
+    const sheet = makeSheet(heard({ piano: PIANO, pianoShare: 0.8 }), { capo, tuning }), [voice] = sheet.voices;
+    assert.equal(sheet.part, 'piano');
+    assert.ok(voice.every((e) => holdable(e.n) && e.n.every((n) => n.f >= 0 && n.f <= 14)));
+    const at = (t) => voice.find((e) => e.t === t)?.n.map((n) => pitchOf(sheet, n)) ?? [];
+    let tune = 0, bass = 0, between = 0;
+    for (let b = 0; b < 64; b++) {
+      const p = at(b * BEAT);
+      if (Math.max(...p) % 12 === TUNE[b % 8] % 12) tune++;
+      if (b % 4 === 0 && Math.min(...p) % 12 === [7, 4, 0, 2][(b >> 2) % 4]) bass++;
+      if (at(b * BEAT + 6).length) between++;
+    }
+    assert.ok(tune >= 58 && bass >= 14 && between === 64, `${capo} ${tuning}: ${tune} ${bass} ${between}`);
+    assert.equal(readSong(writeSong(sheet)).sheet.part, 'piano');
+    writeSheet(sheet);
+  }
+  assert.equal(makeSheet(heard({ piano: PIANO, pianoShare: 0.3 })).part, 'tune'); // mostly other instruments
+});
