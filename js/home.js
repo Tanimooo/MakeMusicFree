@@ -119,3 +119,9 @@ async function checkApp() {
   $('#error').hidden = false;
 }
 if (document.readyState === 'complete') checkApp(); else addEventListener('load', checkApp);
+
+// A stray pinch leaves an iPhone zoomed in by a hair, with the page hanging off one side. So only the music zooms in, and zooming back out works anywhere.
+// Only Safari sends this event.
+document.addEventListener('gesturestart', (e) => {
+  if ((window.visualViewport?.scale ?? 1) < 1.005 && !e.target.closest?.('#paper')) e.preventDefault();
+}, { passive: false });
