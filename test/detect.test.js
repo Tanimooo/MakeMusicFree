@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { pairBars, usualCount } from '../js/beats.js';
 import { detectChords } from '../js/chords.js';
 import { drumActivations } from '../js/drums.js';
-import { guitarNotes } from '../js/guitarnet.js';
+import { candidates, guitarNotes } from '../js/guitarnet.js';
 import { frameTime, tidyNotes } from '../js/pitch.js';
 import { refillPiano } from '../js/transcribe.js';
 
@@ -34,7 +34,8 @@ function heard(parts, seconds) {
   for (const [a, b, pitches] of parts) for (const p of pitches) {
     const from = Math.round(a * 86.13);
     for (let t = from; t < Math.min(T, Math.round(b * 86.13)); t++) note[t * 88 + p - 21] = 0.8 - 0.004 * (t - from);
-    onset[from * 88 + p - 21] = 0.9;
+    // the pitch model hears a real attack for about seven frames
+    [0.3, 0.6, 0.9, 0.95, 0.9, 0.6, 0.3].forEach((v, i) => { const t = from - 2 + i; if (t >= 0 && t < T) onset[t * 88 + p - 21] = Math.max(onset[t * 88 + p - 21], v); });
   }
   return { note, onset, T };
 }
@@ -50,6 +51,12 @@ test('guitar notes come with how sure they are', () => {
   const notes = guitarNotes(heard([[0.5, 1, [52]], [1, 1.5, [55]], [1.5, 2, [59]]], 3));
   assert.deepEqual(tidyNotes(notes).map((n) => n.pitch), [52, 55, 59]);
   assert.ok(notes.every((n) => n.sure > 0 && n.sure <= 1));
+});
+
+test('guitar that the splitter left in another track is still looked at', () => {
+  const alone = heard([[0.5, 1, [52]]], 3), all = heard([[0.5, 1, [52]], [1, 1.5, [55]]], 3), found = candidates(alone, all);
+  assert.deepEqual(found.filter((n) => n.pitch === 52).map((n) => n.found), [1]);
+  assert.ok(found.some((n) => n.pitch === 55 && n.found === 2));
 });
 
 test('drums are heard the same however loud the recording is', async () => {

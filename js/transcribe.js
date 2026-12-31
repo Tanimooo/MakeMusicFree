@@ -48,15 +48,14 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   const mix22 = halveRate(mono), duration = mono.length / 44100;
   const listen = (audio, step, text) => pitchActivations(audio, run, (p) => report(step, text, p));
 
-  let notes, forChords = null;
+  let notes, forChords = null, guitar = null;
   if (instrument === 'drums') {
     notes = drumNotes(await drumActivations(target, run, (p) => report(2, 'Listening to the drums', p)));
   } else if (instrument === 'piano') {
     notes = await pianoNotes(target, windows, run, (p) => report(2, 'Listening to the piano', p));
   } else {
-    const act = await listen(target === mono ? mix22 : halveRate(target), 2, 'Listening to the guitar');
-    if (target === (rest ?? mono)) forChords = act; // no need to listen to the same thing twice
-    notes = guitarNotes(act);
+    guitar = await listen(target === mono ? mix22 : halveRate(target), 2, 'Listening to the guitar');
+    if (target === (rest ?? mono)) forChords = guitar; // no need to listen to the same thing twice
   }
 
   const counted = usualCount(steadyBeats(await detectBeats(mix22, run, (p) => report(3, 'Finding the beat', p)))), { beats } = counted;
@@ -65,6 +64,7 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   if (instrument !== 'drums') {
     // chords come from everything except voice and drums when we have it
     forChords ??= await listen(rest ? halveRate(rest) : mix22, 3, 'Working out the key and chords');
+    if (guitar) notes = guitarNotes(guitar, rest ? forChords : guitar);
     // in a slow song chords change between beats too, so look twice in each beat
     const slow = beats.length > 1 && (beats.at(-1) - beats[0]) / (beats.length - 1) > 0.5;
     const half = beats.flatMap((b, i) => (i < beats.length - 1 ? [b, (b + beats[i + 1]) / 2] : [b]));

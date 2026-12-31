@@ -211,6 +211,16 @@ class Song:
                 self.play(part, program, beat, d * 0.95, pool[i], 92)
             beat += d
 
+    def riff(self, part='riff', program=81):
+        """One short figure that repeats whatever the chord is, as in a lot of pop: its notes fit the key, not each chord."""
+        r = self.rng
+        home = self.key if self.mode != 'minor' else (self.key + 3) % 12
+        pool = [60 + (home + s) % 12 + 12 * int(r.integers(0, 2)) for s in r.choice([0, 2, 4, 7, 9], int(r.integers(1, 4)), replace=False)]
+        beats = sorted(r.choice(8, int(r.integers(2, 6)), replace=False) / 2)
+        for bar in range(self.bars):
+            for k, b in enumerate(beats):
+                if b < self.per_bar: self.play(part, program, bar * self.per_bar + b, 0.6, pool[k % len(pool)], 88)
+
     def drums(self):
         r = self.rng
         kits, prog = KITS[self.per_bar], -1 - self.st['kit']
@@ -278,10 +288,16 @@ def build(folder, kind, seed, unseen):
         target = str(r.choice(['guitar', 'piano', 'drums'])); s.strum('guitar', guitar); s.drums(); s.bass(); s.tune('voice', int(r.choice([52, 53, 54, 73, 65])), 0.6)
         if target == 'piano' or r.random() < 0.5: s.comp('piano', piano)
         if r.random() < 0.4: s.parts['pad'] = {'program': int(r.choice([48, 89, 16])), 'notes': [[s.at(c['beat']), s.at(c['beat'] + c['len']), 60 + (c['root'] + k) % 12, 60] for c in s.chords for k in TYPES[c['type']]]}
+    if kind in ('full', 'chords', 'piano') and r.random() < 0.4: s.riff(program=int(r.choice([81, 80, 11, 4, 27, 88])))
+    if kind == 'full' and r.random() < 0.4:  # a bare verse: only the bass and one other part play
+        stop = s.at((s.bars // 2) * s.per_bar)
+        keep = str(r.choice([n for n in s.parts if n not in ('bass', 'drums')]))
+        for n, p in s.parts.items():
+            if n not in ('bass', keep): p['notes'] = [q for q in p['notes'] if q[0] >= stop] or p['notes'][-1:]
     font = str(r.choice(FONTS['unseen' if unseen else 'seen']))
     sounds = {n: effects(render(p, font), r, p['program'] in (29, 30)) for n, p in s.parts.items()}
     size = max(x.shape[1] for x in sounds.values())
-    level = {'guitar': 0.8, 'piano': 0.8, 'drums': 1, 'bass': 0.9, 'voice': 1, 'pad': 0.35}
+    level = {'guitar': 0.8, 'piano': 0.8, 'drums': 1, 'bass': 0.9, 'voice': 1, 'pad': 0.35, 'riff': 0.7}
     for n, x in sounds.items():
         x = x / np.sqrt((x ** 2).mean() + 1e-12) * 0.08 * level[n] * r.uniform(0.7, 1.3)
         sounds[n] = np.pad(x, ((0, 0), (0, size - x.shape[1])))
@@ -294,7 +310,7 @@ def build(folder, kind, seed, unseen):
     out = f'{folder}/{kind}-{seed}'; os.makedirs(out, exist_ok=True)
     save = lambda name, x: finish(x).astype('<f4').tofile(f'{out}/{name}.f32')
     save('mix', mix)
-    if len(sounds) > 1:  # stand-ins for the splitter's output, with some of the rest leaking in
+    if len(sounds) > 1 and kind not in ('chords', 'piano'):  # stand-ins for the splitter's output, with some of the rest leaking in
         leak = r.uniform(0.02, 0.1)
         save('stem', sounds[target] * (1 - leak) + leak * mix)
         save('harmony', sum((sounds[n] for n in sounds if n not in ('drums', 'voice')), 0 * mix) * (1 - leak) + leak * mix)
