@@ -1,7 +1,8 @@
 // The whole pipeline: audio in, notes + beats + chords out. Runs in the page's worker and in the tests.
 import { drop, toMono, halveRate } from './dsp.js';
 import { detectBeats, pairBars, usualCount } from './beats.js';
-import { pitchActivations, decodeNotes, frameTime } from './pitch.js';
+import { pitchActivations, decodeNotes, frameTime, tidyNotes } from './pitch.js';
+import { usualPart } from './score.js';
 import { guitarNotes } from './guitarnet.js';
 import { detectChords } from './chords.js';
 import { chordLabels, netFits, plainFits } from './chordnet.js';
@@ -49,9 +50,9 @@ export function refillPiano(piano, other, guitar) {
  * mix: [left, right] at 44.1 kHz. stem: the chosen instrument alone, if it has been separated.
  * vocals: the separated voice in mono, for the tune of a guitar arrangement.
  * run(model, feeds): runs one of the ONNX models. report(step, text, share done): step 2 is notes, 3 is beat and key.
- * windows: piano-windows.f32
+ * windows(): piano-windows.f32. pianoShare: how much of the band is piano, 0 to 1. lean: spare a phone the big piano model.
  */
-export async function transcribe({ mix, stem = null, harmony = null, vocals = null, instrument, windows }, run, report = () => {}) {
+export async function transcribe({ mix, stem = null, harmony = null, vocals = null, instrument, windows, pianoShare = null, lean = false }, run, report = () => {}) {
   const mono = toMono(mix), rest = harmony && toMono(harmony);
   let target = stem ? toMono(stem) : mono, arranged = false;
   if (stem) {
@@ -70,7 +71,7 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   if (instrument === 'drums') {
     notes = drumNotes(await drumActivations(target, run, (p) => report(2, 'Listening to the drums', p)));
   } else if (instrument === 'piano') {
-    notes = await pianoNotes(target, windows, run, (p) => report(2, 'Listening to the piano', p));
+    notes = await pianoNotes(target, await windows(), run, (p) => report(2, 'Listening to the piano', p));
   } else {
     guitar = await listen(target, 2, 'Listening to the guitar');
     if (target === (rest ?? mono)) forChords = guitar; // no need to listen to the same thing twice
@@ -103,6 +104,13 @@ export async function transcribe({ mix, stem = null, harmony = null, vocals = nu
   // what js/arrange.js needs to write a guitar part from the whole song
   heard.backing = rest ? decodeNotes(forChords, { low: 38, high: 88 }) : notes;
   heard.tune = vocals ? decodeNotes(await listen(vocals, 3, 'Working out the tune'), { low: 38, high: 84 }) : [];
+  heard.pianoShare = pianoShare;
+  // A song that is mostly piano gets a guitar part made from what the piano plays, so listen with the model that knows
+  // pianos best. Where that hears nothing, the notes above fill in; on a phone they have to do on their own.
+  if (rest && !lean && usualPart(heard) === 'piano') {
+    const keys = await pianoNotes(rest, await windows(), run, (p) => report(3, 'Listening to the piano', p));
+    heard.piano = [...keys, ...tidyNotes(heard.backing).filter((n) => !keys.some((k) => Math.abs(k.start - n.start) < 0.3))].sort((a, b) => a.start - b.start);
+  }
   // what is left of the song without the band and the voice is the drums
   const kit = rest && vocals ? mono.map((v, i) => v - rest[i] - vocals[i]) : null;
   heard.hits = hitsOf(forChords, kit, beats);

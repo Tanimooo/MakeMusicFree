@@ -149,13 +149,15 @@ onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) =
   if (apple) gpuWorks = false;
   lean = small;
   try {
-    let rushed = false, stem = null, harmony = null, vocals = null, voice = null; // voice is for the lyrics, if someone asks for them later
+    let rushed = false, stem = null, harmony = null, vocals = null, pianoShare = null, voice = null; // voice is for the lyrics, if someone asks for them later
     step = full ? 1 : 2;
     if (lean) await saveModel(MODELS.beats.lean.weights, say);
     if (full) {
       const groups = [[instrument]];
       if (instrument !== 'drums') groups.push({ names: ['bass', 'other', 'guitar', 'piano'], mono: true });
       if (instrument === 'piano') groups.push({ names: ['other'], mono: true }, { names: ['guitar'], mono: true });
+      // how much of the song is piano; the splitter often takes a piano for a guitar, so the two count together
+      if (instrument === 'guitar') groups.push({ names: ['guitar', 'piano'], power: true }, { names: ['guitar', 'piano', 'other'], power: true });
       const wanted = [...groups, { names: ['vocals'], mono: true }];
       let first = null; // the time left is measured from the first finished piece, not from the download
       const split = await separate(mix, wanted, run, async (p) => {
@@ -169,6 +171,7 @@ onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) =
       voice = toVoice(sung);
       if (instrument === 'guitar') [vocals] = sung; else drop(sung[0]); // the tune of a guitar arrangement
       [stem, harmony = null] = split;
+      if (instrument === 'guitar') pianoShare = split[2] / (split[3] || 1);
       if (instrument === 'piano') {
         refillPiano(stem, split[2][0], split[3][0]);
         drop(split[2][0], split[3][0]);
@@ -176,8 +179,8 @@ onmessage = async ({ data: { mix, instrument, full, patient, apple, small } }) =
       const better = instrument === 'drums' || lean ? null : await listenAgain(mix, instrument, patient); // too much for a phone
       if (better) { drop(...stem); stem = better; } else rushed = instrument !== 'drums' && !lean && !patient;
     }
-    const windows = instrument === 'piano' ? new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer()) : null;
-    const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows }, run, report);
+    const windows = async () => new Float32Array(await (await fetch(here + 'models/piano-windows.f32')).arrayBuffer());
+    const result = await transcribe({ mix, stem, harmony, vocals, instrument, windows, pianoShare, lean }, run, report);
     // the stem goes along so the page can play it on its own
     postMessage({ type: 'done', result: { ...result, rushed }, stem, voice }, [...(stem ?? []), ...(voice ? [voice] : [])].map((c) => c.buffer));
   } catch (e) {

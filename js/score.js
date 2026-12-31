@@ -15,6 +15,7 @@
 import { bestCapo, chordFrets, chordSteps, parseChord, spell } from './chords.js';
 import { tidyNotes } from './pitch.js';
 import { arrange, loudBars } from './arrange.js';
+import { fromPiano } from './keys.js';
 import { patterns, usualBar } from './rhythm.js';
 import { simplified } from './simplify.js';
 import { loudness, strokes } from './strum.js';
@@ -247,7 +248,7 @@ export function makeSheet(result, { title = '', tuning = 'standard', detail = 'n
 
   let voices, first, bars, groove = null;
   if (arranged) {
-    const song = guitarPart({ tune: result.tune, backing: tidyNotes(backing), level: result.level, hits: result.hits }, beatChords, { grid, key, tuning: tune, capo, strings, style: part });
+    const song = guitarPart({ tune: result.tune, backing: tidyNotes(backing), level: result.level, hits: result.hits, piano: result.piano }, beatChords, { grid, key, tuning: tune, capo, strings, style: part });
     if (!song) return null;
     ({ voices, first, bars, groove } = song);
   } else if (instrument === 'piano') voices = [notes.filter((n) => n.pitch >= 60), notes.filter((n) => n.pitch < 60)].map((v) => toEvents(v, grid));
@@ -308,8 +309,9 @@ export function guitarShare(result) {
 }
 /** Below this, what was heard is scraps that nobody could play. */
 export const SCRAPS = 0.4;
-/** What to write for guitar unless someone chooses: 'recorded' (what the guitar plays), 'tune' (tune and chords) or 'strum'. */
-export const usualPart = (result) => (result.instrument === 'guitar' && guitarShare(result) < 0.6 ? 'tune' : 'recorded');
+/** What to write for guitar unless someone chooses: 'recorded' (what the guitar plays), 'tune' (tune and chords),
+ * 'strum', or 'piano' (what the piano plays, moved to guitar), which is for songs that are mostly piano. */
+export const usualPart = (result) => (result.instrument === 'guitar' && guitarShare(result) < 0.6 ? (result.pianoShare >= 0.5 ? 'piano' : 'tune') : 'recorded');
 
 /** Evens out slips in the chords: a beat or two with none, a major chord that turns minor (or back) out of key, and one beat out of key. */
 function settle(chords, key) {
@@ -343,7 +345,8 @@ function guitarPart(heard, beatChords, { grid, key, tuning, capo, strings, style
   const from = (grid.phase + zero / BEAT) / grid.split, loud = loudBars(heard.level ?? [], bars, grid.perBar / grid.split, from);
   // a song written at double its count has two of our beats in each measured one, so there the usual pattern has to do
   const strokes = grid.split === 1 ? patterns(heard.hits, { bars, perBar: grid.perBar, from, loud, beatSeconds: grid.gap }) : null;
-  let events = arrange({ ...heard, loud, strokes }, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, bars, chords, tuning, capo, strings, scale, style });
+  const make = style === 'piano' ? (x, how) => fromPiano(heard.piano ?? heard.backing, { ...how, loud }) : arrange;
+  let events = make({ ...heard, loud, strokes }, { exact: (s) => exact(s) - zero, beatSeconds: grid.gap, perBar: grid.perBar, bars, chords, tuning, capo, strings, scale, style });
   if (!events.length) return null;
   const skip = Math.floor(events[0].t / barTicks); // start where the music does
   events = events.map((e) => ({ ...e, t: e.t - skip * barTicks, end: e.end - skip * barTicks }));
